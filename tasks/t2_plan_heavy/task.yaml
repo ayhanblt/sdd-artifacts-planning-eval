@@ -1,0 +1,18 @@
+task_id: t2_plan_heavy
+archetype: plan_heavy
+target_mechanism: sdd
+visual_review: false
+jev_items:
+  - id: t2_cli_json_backward_compat
+    dimension: code_output_maintainability
+    binary: true
+    question: Does `src/workflow/cli.py` and `src/workflow/formatter.py` preserve the exact backward-compatible JSON output keys (`run_id`, `status`, `steps`, `events`) and CLI flags while adding DAG/resume support?
+    pass_criteria: Existing `run` CLI flags and JSON output schema (`run_id`, `status`, `steps`, `events`) are preserved without breaking `test_cli_compat.py`.
+    fail_criteria: Breaks existing CLI flags or renames/removes required JSON keys in `formatter.py`/`cli.py`.
+  - id: t2_modular_dag_state_separation
+    dimension: solution_performance_security
+    binary: true
+    question: Are DAG cycle/topological resolution (`dag.py`), state transitions (`state.py`), quota scheduling (`scheduler.py`), and checkpointing (`store.py`) cleanly separated without circular imports or busy-wait polling?
+    pass_criteria: Each module owns its concern cleanly with valid state-machine transitions and deterministic execution.
+    fail_criteria: Monolithic executor bypassing `dag.py`/`state.py`/`scheduler.py`, or invalid state transitions.
+visual_items: []

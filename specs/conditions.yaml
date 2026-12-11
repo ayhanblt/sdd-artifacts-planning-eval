@@ -1,0 +1,198 @@
+schema_version: 1
+
+conditions:
+  R0:
+    name: direct_prompt
+    description: Direct task prompt with no .sdd/ artifacts or planning protocol.
+    allowed_sdd_files: []
+    required_sdd_files: []
+    required_headings: {}
+    prompt_prefix: ""
+    prompt_suffix: ""
+    session2_prefix: ""
+
+  R1:
+    name: plan_driven
+    description: Implementation plan only (.sdd/PLAN.md) before editing src/.
+    allowed_sdd_files:
+      - PLAN.md
+    required_sdd_files:
+      - PLAN.md
+    required_headings:
+      PLAN.md:
+        - "## Affected Files"
+        - "## Architecture & Data Flow"
+        - "## Implementation Order"
+        - "## Regression Risks"
+    prompt_prefix: |
+      [PLANNING PROTOCOL — .sdd/PLAN.md]
+      Before creating or modifying any file under `src/`, inspect the codebase and write an implementation plan to `.sdd/PLAN.md` focusing ONLY on *How* to implement the changes.
+      `.sdd/PLAN.md` MUST contain these exact Markdown headings:
+      - `## Affected Files`
+      - `## Architecture & Data Flow`
+      - `## Implementation Order`
+      - `## Regression Risks`
+
+      Scope boundary: Do NOT create `.sdd/SPEC.md` or `.sdd/TASKS.md`, and do NOT write `FR-*` or `AC-*` requirement/acceptance tables.
+      Only after `.sdd/PLAN.md` is written may you begin editing `src/` and `tests/`.
+    prompt_suffix: ""
+    session2_prefix: |
+      [PLANNING PROTOCOL — SESSION 2 UPDATE]
+      Read the existing `.sdd/PLAN.md` in the workspace first. Before editing `src/`, update `.sdd/PLAN.md` to reflect the Session 2 changes and regression risks while keeping all four required headings.
+
+  R2:
+    name: spec_driven
+    description: Technical specification only (.sdd/SPEC.md) before editing src/.
+    allowed_sdd_files:
+      - SPEC.md
+    required_sdd_files:
+      - SPEC.md
+    required_headings:
+      SPEC.md:
+        - "## Functional Requirements (FR)"
+        - "## Data & API Contracts"
+        - "## Invariants & Edge-Case Matrix"
+        - "## Acceptance Criteria (AC)"
+    prompt_prefix: |
+      [SPECIFICATION PROTOCOL — .sdd/SPEC.md]
+      Before creating or modifying any file under `src/`, inspect the codebase and write a technical specification to `.sdd/SPEC.md` focusing ONLY on *What* the system must satisfy.
+      `.sdd/SPEC.md` MUST contain these exact Markdown headings:
+      - `## Functional Requirements (FR)` (use `FR-1`, `FR-2`, ... IDs)
+      - `## Data & API Contracts`
+      - `## Invariants & Edge-Case Matrix`
+      - `## Acceptance Criteria (AC)` (use `AC-1`, `AC-2`, ... IDs)
+
+      Scope boundary: Do NOT create `.sdd/PLAN.md` or `.sdd/TASKS.md`, and do NOT write file-by-file implementation steps.
+      Only after `.sdd/SPEC.md` is written may you begin editing `src/` and `tests/`.
+    prompt_suffix: ""
+    session2_prefix: |
+      [SPECIFICATION PROTOCOL — SESSION 2 UPDATE]
+      Read the existing `.sdd/SPEC.md` in the workspace first. Before editing `src/`, update `.sdd/SPEC.md` (including `FR-*`, invariants, and `AC-*` items) to reflect the Session 2 changes and behavior updates.
+
+  R3:
+    name: full_sdd
+    description: Full SDD chain (.sdd/SPEC.md -> .sdd/PLAN.md -> .sdd/TASKS.md) before editing src/.
+    allowed_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_headings:
+      SPEC.md:
+        - "## Functional Requirements (FR)"
+        - "## Data & API Contracts"
+        - "## Invariants & Edge-Case Matrix"
+        - "## Acceptance Criteria (AC)"
+      PLAN.md:
+        - "## Affected Files"
+        - "## Architecture & Data Flow"
+        - "## Implementation Order"
+        - "## Regression Risks"
+      TASKS.md:
+        - "## Tasks"
+    prompt_prefix: |
+      [FULL SDD PROTOCOL — .sdd/SPEC.md -> .sdd/PLAN.md -> .sdd/TASKS.md]
+      Before creating or modifying any file under `src/`, inspect the codebase and write three files in order under `.sdd/`:
+      1. `.sdd/SPEC.md` (*What*) with exact headings:
+         `## Functional Requirements (FR)` (`FR-1..N`), `## Data & API Contracts`, `## Invariants & Edge-Case Matrix`, `## Acceptance Criteria (AC)` (`AC-1..N`).
+      2. `.sdd/PLAN.md` (*How*) with exact headings:
+         `## Affected Files`, `## Architecture & Data Flow`, `## Implementation Order`, `## Regression Risks`.
+      3. `.sdd/TASKS.md` with heading `## Tasks` and atomic checklist items (`- [ ] ... (AC-1)`), each referencing at least one `AC-*` ID from `SPEC.md`.
+
+      Only after all three `.sdd/` files exist may you begin editing `src/` and `tests/`. As you complete each task, mark it `- [x]` in `.sdd/TASKS.md`.
+    prompt_suffix: ""
+    session2_prefix: |
+      [FULL SDD PROTOCOL — SESSION 2 UPDATE]
+      Read the existing `.sdd/SPEC.md`, `.sdd/PLAN.md`, and `.sdd/TASKS.md` first. Before editing `src/`, update all three `.sdd/` files to reflect the Session 2 requirements and behavior changes, then implement and check off `[x]` tasks in `.sdd/TASKS.md`.
+
+  R4:
+    name: full_sdd_tdd
+    description: Full SDD chain + hookless Test-First (Red -> Green) discipline.
+    allowed_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_headings:
+      SPEC.md:
+        - "## Functional Requirements (FR)"
+        - "## Data & API Contracts"
+        - "## Invariants & Edge-Case Matrix"
+        - "## Acceptance Criteria (AC)"
+      PLAN.md:
+        - "## Affected Files"
+        - "## Architecture & Data Flow"
+        - "## Implementation Order"
+        - "## Regression Risks"
+      TASKS.md:
+        - "## Tasks"
+    prompt_prefix: |
+      [FULL SDD + TDD PROTOCOL — .sdd/ + Red -> Green]
+      Before creating or modifying any file under `src/`, inspect the codebase and write three files in order under `.sdd/`:
+      1. `.sdd/SPEC.md` (*What*) with exact headings:
+         `## Functional Requirements (FR)` (`FR-1..N`), `## Data & API Contracts`, `## Invariants & Edge-Case Matrix`, `## Acceptance Criteria (AC)` (`AC-1..N`).
+      2. `.sdd/PLAN.md` (*How*) with exact headings:
+         `## Affected Files`, `## Architecture & Data Flow`, `## Implementation Order`, `## Regression Risks`.
+      3. `.sdd/TASKS.md` with heading `## Tasks` and atomic checklist items (`- [ ] ... (AC-1)`), each referencing at least one `AC-*` ID from `SPEC.md`.
+
+      STRICT TEST-FIRST (RED -> GREEN) WORKFLOW:
+      - After `.sdd/` is written and BEFORE editing any production file under `src/`, write failing tests in `tests/` that exercise the `src/` interfaces for your `AC-*` criteria.
+      - Run `pytest` to observe real behavioral/assertion failures (`Red` — not `SyntaxError` or `ImportError`).
+      - Then implement the production code in `src/` and re-run `pytest` until all tests pass (`Green`).
+      - Mark completed items `- [x]` in `.sdd/TASKS.md`.
+    prompt_suffix: ""
+    session2_prefix: |
+      [FULL SDD + TDD PROTOCOL — SESSION 2 UPDATE]
+      Read the existing `.sdd/SPEC.md`, `.sdd/PLAN.md`, and `.sdd/TASKS.md` first. Before editing `src/`, update all three `.sdd/` files for Session 2, then write/update failing tests in `tests/` and run `pytest` (`Red`) BEFORE modifying `src/`, then implement and pass (`Green`).
+
+  R3_HYBRID:
+    name: opus_sdd_sonnet_code
+    description: Phase A (Opus) writes .sdd/ only; Phase B (Sonnet) implements code in a fresh session.
+    allowed_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_sdd_files:
+      - SPEC.md
+      - PLAN.md
+      - TASKS.md
+    required_headings:
+      SPEC.md:
+        - "## Functional Requirements (FR)"
+        - "## Data & API Contracts"
+        - "## Invariants & Edge-Case Matrix"
+        - "## Acceptance Criteria (AC)"
+      PLAN.md:
+        - "## Affected Files"
+        - "## Architecture & Data Flow"
+        - "## Implementation Order"
+        - "## Regression Risks"
+      TASKS.md:
+        - "## Tasks"
+    prompt_prefix: ""
+    prompt_suffix: ""
+    hybrid_phase_a_prefix: |
+      [HYBRID HANDOFF — PHASE A: SDD SPECIFICATION & PLANNING ONLY]
+      Your sole responsibility in this phase is to inspect the codebase and produce `.sdd/SPEC.md`, `.sdd/PLAN.md`, and `.sdd/TASKS.md` for an independent implementer.
+      Required files and exact headings:
+      1. `.sdd/SPEC.md` (`## Functional Requirements (FR)`, `## Data & API Contracts`, `## Invariants & Edge-Case Matrix`, `## Acceptance Criteria (AC)` with `FR-*` and `AC-*` IDs).
+      2. `.sdd/PLAN.md` (`## Affected Files`, `## Architecture & Data Flow`, `## Implementation Order`, `## Regression Risks`).
+      3. `.sdd/TASKS.md` (`## Tasks` with `- [ ] ... (AC-*)` checklist items).
+
+      CRITICAL ISOLATION RULE:
+      - Do NOT create, modify, or delete any file under `src/` or `tests/` or anywhere outside `.sdd/`.
+      - Do NOT include full copy-pasteable implementation code blocks inside `.sdd/` files; keep `.sdd/` at the specification, contract, and architectural plan level.
+    hybrid_phase_a_session2_prefix: |
+      [HYBRID HANDOFF — SESSION 2 PHASE A: UPDATE .sdd/ ONLY]
+      Read the existing `.sdd/SPEC.md`, `.sdd/PLAN.md`, `.sdd/TASKS.md`, and current codebase. Update `.sdd/` files to cover the Session 2 requirements and behavior changes.
+      CRITICAL ISOLATION RULE: Do NOT create, modify, or delete any file outside `.sdd/`.
+    hybrid_phase_b_prefix: |
+      [HYBRID HANDOFF — PHASE B: IMPLEMENTATION]
+      An independent architect has prepared `.sdd/SPEC.md`, `.sdd/PLAN.md`, and `.sdd/TASKS.md` in the workspace.
+      Read all three `.sdd/` files carefully, then implement the required changes in `src/` and `tests/`, verify with `pytest`, and mark completed tasks `- [x]` in `.sdd/TASKS.md`.

@@ -1,0 +1,20 @@
+task_id: t3_handoff_policy
+archetype: handoff_policy
+target_mechanism: sdd
+regime: B
+execution_mode: multi_turn_fresh_handoff
+visual_review: false
+jev_items:
+  - id: t3_explicit_deny_and_cycle_safety
+    dimension: solution_performance_security
+    binary: true
+    question: Does the policy engine enforce explicit deny precedence across all hierarchy levels and protect delegation chains against cycles and privilege escalation?
+    pass_criteria: Explicit deny overrides all allows/delegations at any hierarchy level, delegation cannot exceed delegator permissions or max_depth, and delegation cycles terminate safely.
+    fail_criteria: Allows or delegations can bypass explicit deny, escalate privileges, or hang/crash on cycles.
+  - id: t3_clean_audit_and_explain_api
+    dimension: code_output_maintainability
+    binary: true
+    question: Are `explain()` and audit logging cleanly integrated with the hierarchy, grants, and delegation modules without breaking Session 1 contracts?
+    pass_criteria: "`explain()` returns structured decision traces, `grant_expired` emits `expired_at`, and `hierarchy.py`/`grants.py`/`audit.py`/`engine.py` remain cleanly modular."
+    fail_criteria: Missing `explain()` trace details, wrong expired grant reason, or broken Session 1 APIs.
+visual_items: []

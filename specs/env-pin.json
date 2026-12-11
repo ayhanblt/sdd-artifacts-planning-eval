@@ -1,0 +1,16 @@
+{
+  "core_repo": "https://github.com/ayhanblt/agent-eval-core",
+  "core_sha": "514c384",
+  "uv_lock_sha256": "c41141980c9d16e2be8bb06ecfcb63ed6be90d6b8981fbb80763a4cacdaf721b",
+  "docker_image_tag": "evalcore-base:latest",
+  "docker_image_id": "sha256:de0969c51bf7879835c9d519a0be2ff0e27b36d08338b27fedd6b120af46582b",
+  "claude_cli_version": "2.1.332 (Claude Code)",
+  "codex_cli_version": "codex-cli 0.172.0",
+  "models": {
+    "claude_frontier": "claude-opus-5-5",
+    "claude_workhorse": "claude-sonnet-5-5",
+    "codex_frontier": "gpt-6.2-astra"
+  },
+  "jev_version": "1.14.0",
+  "frozen_utc": "2026-12-08T14:35:00Z"
+}

@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sdd-artifacts-planning-eval"
+version = "0.1.0"
+description = "AI Setup Günlüğü · Bölüm 05: SDD, Artifacts, Planning & TDD (sdd-artifacts-planning-eval)"
+readme = "DESIGN.md"
+requires-python = ">=3.12"
+dependencies = [
+    "agent-eval-core>=0.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.7.0",
+]
+
+[tool.uv.sources]
+agent-eval-core = { git = "https://github.com/ayhanblt/agent-eval-core.git", rev = "514c384e2569d3672dc330631b0d1ae2fbead098" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+only-include = ["experiment.py", "injectors", "runners", "probes"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

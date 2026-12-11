@@ -1,0 +1,20 @@
+task_id: t4_handoff_ledger
+archetype: handoff_ledger
+target_mechanism: sdd
+regime: B
+execution_mode: multi_turn_fresh_handoff
+visual_review: false
+jev_items:
+  - id: t4_double_entry_and_immutability
+    dimension: solution_performance_security
+    binary: true
+    question: Does the ledger enforce the double-entry zero-sum invariant (debits == credits), preserve append-only immutability on reversals/amendments, and prevent double reversals?
+    pass_criteria: Every event/replay satisfies debits == credits, original events are never mutated/deleted, and double reversal raises DoubleReversalError.
+    fail_criteria: Mutates/deletes original events, allows unbalanced postings, or permits double reversal.
+  - id: t4_upcasting_and_snapshot_compat
+    dimension: code_output_maintainability
+    binary: true
+    question: Are v1->v2 event upcasting, out-of-order replay, and v1 snapshot backward compatibility cleanly modularized across `events.py`, `snapshots.py`, `store.py`, and `engine.py`?
+    pass_criteria: Upcasting is transparent and pure, snapshots invalidate cleanly on out-of-order events, and v1 snapshots load without error.
+    fail_criteria: Breaks v1 snapshot loading, mutates v1 event logs in place, or returns stale snapshot balances after late events.
+visual_items: []

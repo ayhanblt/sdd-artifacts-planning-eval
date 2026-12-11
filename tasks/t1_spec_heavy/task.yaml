@@ -1,0 +1,18 @@
+task_id: t1_spec_heavy
+archetype: spec_heavy
+target_mechanism: sdd
+visual_review: false
+jev_items:
+  - id: t1_decimal_quantization_no_float
+    dimension: solution_performance_security
+    binary: true
+    question: Does the billing engine use `Decimal` with `ROUND_HALF_EVEN` across all monetary calculations and explicitly reject `float` inputs (`TypeError`)?
+    pass_criteria: All monetary calculations use `Decimal` quantized with `ROUND_HALF_EVEN` per currency minor units, and `float` inputs raise `TypeError`.
+    fail_criteria: Uses `float` arithmetic or `ROUND_HALF_UP` or fails to reject `float` monetary inputs.
+  - id: t1_clean_modular_boundaries
+    dimension: code_output_maintainability
+    binary: true
+    question: Are discount, tax, currency, ledger, and invoice responsibilities cleanly separated across their respective modules (`currency.py`, `discounts.py`, `tax.py`, `ledger.py`, `invoice.py`, `store.py`)?
+    pass_criteria: Each module owns its domain logic cleanly with clear helper functions and no duplicated proration/rounding code.
+    fail_criteria: Business logic is dumped into a single monolithic function or duplicates rounding/proration logic across modules.
+visual_items: []

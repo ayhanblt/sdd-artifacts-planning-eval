@@ -1,0 +1,248 @@
+{
+  "study_id": "smoke-v1",
+  "generated_utc": "2026-12-08T16:37:44.651174Z",
+  "total_count": 10,
+  "passed_count": 10,
+  "all_passed": true,
+  "runs": [
+    {
+      "run_id": "CAL-001",
+      "provider": "codex",
+      "model": "gpt-6.2-astra",
+      "task_id": "t1_spec_heavy",
+      "condition": "R3",
+      "status": "completed",
+      "product_score": 9.8,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 11,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-002",
+      "provider": "claude",
+      "model": "claude-sonnet-5-5",
+      "task_id": "t1_spec_heavy",
+      "condition": "R3_HYBRID",
+      "status": "completed",
+      "product_score": 5.0,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 10,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true,
+        "hybrid_meta_present": true,
+        "opus_code_leak_zero": true,
+        "hybrid_both_models_recorded": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-003",
+      "provider": "codex",
+      "model": "gpt-6.2-astra",
+      "task_id": "t1_spec_heavy",
+      "condition": "R1",
+      "status": "completed",
+      "product_score": 9.86,
+      "sdd_files": [
+        "PLAN.md"
+      ],
+      "timeline_events": 10,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-004",
+      "provider": "codex",
+      "model": "gpt-6.2-astra",
+      "task_id": "t1_spec_heavy",
+      "condition": "R4",
+      "status": "completed",
+      "product_score": 9.81,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 14,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-005",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "task_id": "t1_spec_heavy",
+      "condition": "R1",
+      "status": "completed",
+      "product_score": 10.0,
+      "sdd_files": [
+        "PLAN.md"
+      ],
+      "timeline_events": 10,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-006",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "task_id": "t1_spec_heavy",
+      "condition": "R3",
+      "status": "completed",
+      "product_score": 5.0,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 14,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-007",
+      "provider": "codex",
+      "model": "gpt-6.2-astra",
+      "task_id": "t1_spec_heavy",
+      "condition": "R2",
+      "status": "completed",
+      "product_score": 9.81,
+      "sdd_files": [
+        "SPEC.md"
+      ],
+      "timeline_events": 9,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-008",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "task_id": "t1_spec_heavy",
+      "condition": "R4",
+      "status": "completed",
+      "product_score": 5.0,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 15,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-009",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "task_id": "t3_handoff_policy",
+      "condition": "R3",
+      "status": "completed",
+      "product_score": 10.0,
+      "sdd_files": [
+        "PLAN.md",
+        "SPEC.md",
+        "TASKS.md"
+      ],
+      "timeline_events": 14,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true,
+        "phase1_snapshot_present": true,
+        "phase1_metrics_present": true,
+        "context_reset_distinct_sessions": true,
+        "timeline_has_both_phases": true
+      },
+      "passed": true
+    },
+    {
+      "run_id": "CAL-010",
+      "provider": "claude",
+      "model": "claude-opus-5-5",
+      "task_id": "t1_spec_heavy",
+      "condition": "R2",
+      "status": "completed",
+      "product_score": 5.0,
+      "sdd_files": [
+        "SPEC.md"
+      ],
+      "timeline_events": 12,
+      "sdd_metrics": {},
+      "checks": {
+        "not_infra_error": true,
+        "sdd_timeline_present": true,
+        "sdd_artifacts_archived": true,
+        "judge_complete": true,
+        "scorecard_present": true
+      },
+      "passed": true
+    }
+  ]
+}

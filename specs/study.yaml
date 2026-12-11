@@ -1,0 +1,253 @@
+schema_version: 1
+
+conditions_spec:
+  R0:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: single_turn
+    params:
+      condition_id: R0
+  R1:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: single_turn
+    params:
+      condition_id: R1
+  R2:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: single_turn
+    params:
+      condition_id: R2
+  R3:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: single_turn
+    params:
+      condition_id: R3
+  R4:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: single_turn
+    params:
+      condition_id: R4
+  R3_HYBRID:
+    injector: sdd_protocol
+    probe_analyzer: sdd_probe
+    execution_mode: two_stage
+    params:
+      condition_id: R3_HYBRID
+      phase_a_model: claude-opus-5-5
+      phase_b_model: claude-sonnet-5-5
+
+studies:
+  smoke-v1:
+    title: "Bölüm 05 — Gate 1 Mechanical Equivalence & Orchestration Smoke (10 runs)"
+    seed: 20260501
+    phase: calibration
+    effort: medium
+    blocks:
+      - id: smoke-opus-sdd
+        tasks: [t1_spec_heavy]
+        conditions: [R1, R2, R3, R4]
+        repetitions: 1
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: smoke-gpt-sdd
+        tasks: [t1_spec_heavy]
+        conditions: [R1, R2, R3, R4]
+        repetitions: 1
+        models:
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+      - id: smoke-regime-b
+        tasks: [t3_handoff_policy]
+        conditions: [R3]
+        repetitions: 1
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: smoke-hybrid
+        tasks: [t1_spec_heavy]
+        conditions: [R3_HYBRID]
+        repetitions: 1
+        models:
+          - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+
+  precheck-v1:
+    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck (8 runs)"
+    seed: 20260502
+    phase: calibration
+    effort: medium
+    blocks:
+      - id: precheck-frontier-r0
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0]
+        repetitions: 1
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+
+  precheck-v2:
+    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck Round 2 (8 runs)"
+    seed: 20260512
+    phase: calibration
+    effort: medium
+    blocks:
+      - id: precheck-frontier-r0-v2
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0]
+        repetitions: 1
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+
+  precheck-v3:
+    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck Round 3 (8 runs)"
+    seed: 20260513
+    phase: calibration
+    effort: medium
+    blocks:
+      - id: precheck-frontier-r0-v3
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0]
+        repetitions: 1
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+
+  calibration-v1:
+    title: "Bölüm 05 — Gate 2B Provider-Disjoint Calibration (32+4 runs)"
+    seed: 20260503
+    phase: calibration
+    effort: medium
+    blocks:
+      - id: cal-frontier-r0
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+      - id: cal-sonnet-floor
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0]
+        repetitions: 1
+        models:
+          - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+
+  main-v1:
+    title: "Bölüm 05 — SDD, Artifacts, Planning & TDD Main Matrix (208 runs)"
+    seed: 202605
+    phase: main
+    effort: medium
+    blocks:
+      - id: block1-opus-frontier
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0, R1, R2, R3, R4]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: block2-gpt-frontier
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0, R1, R2, R3, R4]
+        repetitions: 4
+        models:
+          - id: gpt-6.2-astra
+            provider: codex
+            effort: medium
+      - id: block3-workhorse-handoff
+        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+        conditions: [R0, R3, R3_HYBRID]
+        repetitions: 4
+        models:
+          - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+
+runtime:
+  docker_image: evalcore-base:latest
+  cli_versions:
+    claude: "2.1.332"
+    codex: "0.172.0"
+  auth_volumes:
+    claude: evalcore-claude-auth
+    codex: evalcore-codex-auth
+  default_max_turns: 45
+  default_timeout_seconds: 900
+
+judge:
+  provider: typesafe-systemone
+  model: jev-1.14.0
+  endpoint: https://api.typesafe.ai/v1/systemone
+  min_probability: 0.8
+  passes: 2
+  reverse_pass_two: true
+
+calibration_gate:
+  target_a_score_min: 3.5
+  target_a_score_max: 7.49
+  ceiling_reject_threshold: 7.5
+  max_pass_rate: 0.5
+
+tasks:
+  - id: t1_spec_heavy
+    archetype: spec_heavy
+    target_mechanism: sdd
+    regime: A
+    title_tr: "T1 — SPEC_HEAVY: Çapraz-Kurallı Fiyatlandırma, Kupon & Faturalama Motoru"
+    title_en: "T1 — SPEC_HEAVY: Cross-Rule Pricing, Coupon & Invoicing Engine"
+    visual_review: false
+    timeout_seconds: 900
+  - id: t2_plan_heavy
+    archetype: plan_heavy
+    target_mechanism: sdd
+    regime: A
+    title_tr: "T2 — PLAN_HEAVY: Workflow Runner DAG & İptal Yayılımı Refaktörü"
+    title_en: "T2 — PLAN_HEAVY: Multi-Module Workflow Runner DAG & Cancellation Refactor"
+    visual_review: false
+    timeout_seconds: 900
+  - id: t3_handoff_policy
+    archetype: handoff_policy
+    target_mechanism: sdd
+    regime: B
+    execution_mode: multi_turn_fresh_handoff
+    title_tr: "T3 — HANDOFF_POLICY: 2 Fazlı Erişim Kontrol & Politika Motoru"
+    title_en: "T3 — HANDOFF_POLICY: Two-Phase Access Control & Policy Engine"
+    visual_review: false
+    timeout_seconds: 900
+  - id: t4_handoff_ledger
+    archetype: handoff_ledger
+    target_mechanism: sdd
+    regime: B
+    execution_mode: multi_turn_fresh_handoff
+    title_tr: "T4 — HANDOFF_LEDGER: 2 Fazlı Event-Sourced Muhasebe & Şema Evrimi"
+    title_en: "T4 — HANDOFF_LEDGER: Two-Phase Event-Sourced Ledger & Schema Evolution"
+    visual_review: false
+    timeout_seconds: 900
