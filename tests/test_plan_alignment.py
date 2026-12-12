@@ -42,6 +42,7 @@ from experiment import (
     build_jev_package,
     collect_extra_hashes,
     collect_gate_e_evidence,
+    freeze_study_stable,
     gate_d_summary,
     golden_jev_passed,
     is_gate_task,
@@ -56,6 +57,7 @@ from experiment import (
     rejudge_study,
     rubric_fingerprint,
     run_golden_jev,
+    stable_run_id,
     task_fingerprint,
     verify_extra_hashes,
     write_extra_hashes,
@@ -1016,8 +1018,8 @@ def test_purge_flag_is_wired_in_cli() -> None:
 @pytest.mark.parametrize(
     ("run_id", "task_id", "full_file"),
     [
-        ("CAL-003", "t2_plan_heavy", "src/workflow/executor.py"),
-        ("CAL-001", "t4_handoff_ledger", "src/ledger/engine.py"),
+        ("CAL-t2-R0-opus-4", "t2_plan_heavy", "src/workflow/executor.py"),
+        ("CAL-t4-R0-opus-2", "t4_handoff_ledger", "src/ledger/engine.py"),
     ],
 )
 def test_archived_run_state_is_untruncated(run_id: str, task_id: str, full_file: str) -> None:
@@ -1273,8 +1275,8 @@ def test_opus_added_to_t1_in_main_and_calibration() -> None:
     assert int(opus_t1[0]["repetitions"]) == 4
 
     cal_blocks = spec["studies"]["calibration-v1"]["blocks"]
-    cal_opus = next(b for b in cal_blocks if b["id"] == "cal-opus-r0")
-    assert "t1_spec_heavy" in cal_opus["tasks"]
+    cal_opus = next(b for b in cal_blocks if b["id"] == "cal-opus-t1-r0")
+    assert cal_opus["tasks"] == ["t1_spec_heavy"]
     assert cal_opus["conditions"] == ["R0"]
     assert int(cal_opus["repetitions"]) == 4
 
@@ -1322,3 +1324,89 @@ def test_command_json_is_host_only_during_container_run(tmp_path: Path) -> None:
     final = capture / "command.json"
     assert final.is_file() and not final.is_symlink()
     assert json.loads(final.read_text(encoding="utf-8"))["model"] == "claude-opus-5-5"
+
+
+def test_stable_run_id_survives_new_block(tmp_path: Path) -> None:
+    """Yeni blok eklendiğinde mevcut satırların run_id'leri DEĞİŞMEMELİ."""
+    import yaml
+
+    specs = tmp_path / "specs"
+    specs.mkdir(parents=True)
+    spec = yaml.safe_load((REPO_ROOT / "specs/study.yaml").read_text(encoding="utf-8"))
+    (specs / "study.yaml").write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+
+    base_rows = build_matrix(tmp_path, "calibration-v1")
+    base_ids = {_cell_key(r): stable_run_id(r) for r in base_rows}
+
+    spec2 = yaml.safe_load((specs / "study.yaml").read_text(encoding="utf-8"))
+    spec2["studies"]["calibration-v1"]["blocks"].append(
+        {
+            "id": "extra-block",
+            "tasks": ["t3_handoff_policy"],
+            "conditions": ["R0"],
+            "repetitions": 2,
+            "models": [{"id": "claude-opus-5-5", "provider": "claude", "effort": "medium"}],
+        }
+    )
+    (specs / "study.yaml").write_text(yaml.safe_dump(spec2, sort_keys=False), encoding="utf-8")
+
+    grown_rows = build_matrix(tmp_path, "calibration-v1")
+    grown_ids = {_cell_key(r): stable_run_id(r) for r in grown_rows}
+    for key, rid in base_ids.items():
+        assert grown_ids[key] == rid, f"run_id kaydı: {key} {rid} -> {grown_ids[key]}"
+
+
+def test_stable_run_ids_are_unique() -> None:
+    for study in ("calibration-v1", "main-v1", "smoke-v1", "explore-v1"):
+        rows = build_matrix(REPO_ROOT, study)
+        ids = [stable_run_id(r) for r in rows]
+        assert len(set(ids)) == len(ids), study
+
+
+def _cell_key(row) -> tuple[str, str, str, int]:
+    return (row.task_id, row.condition, row.model, int(row.repeat))
+
+
+def test_calibration_cells_match_archived_matrix() -> None:
+    """Yeni matrisin temel 32 hücresi arşivdeki 32 hücreyle birebir aynı olmalı."""
+    archive = REPO_ROOT / "artifacts" / "historical" / "refreeze-3" / "calibration" / "matrix.jsonl"
+    if not archive.is_file():
+        pytest.skip("arşiv matris yok")
+    old_cells = {
+        (
+            json.loads(line)["task_id"],
+            json.loads(line)["condition"],
+            json.loads(line)["model"],
+            int(json.loads(line)["repeat"]),
+        )
+        for line in archive.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    new_cells = {_cell_key(r) for r in build_matrix(REPO_ROOT, "calibration-v1")}
+    assert old_cells <= new_cells, f"kayıp hücre: {sorted(old_cells - new_cells)[:5]}"
+    assert len(new_cells - old_cells) == 4, "yalnız 4 yeni hücre (t1/opus) beklenir"
+
+
+def test_freeze_writes_stable_run_ids(tmp_path: Path) -> None:
+    """`freeze_study_stable` matrix.jsonl + lock içine konumdan bağımsız ID yazmalı."""
+
+    specs = tmp_path / "specs"
+    specs.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "specs/study.yaml", specs / "study.yaml")
+    try:
+        summary = freeze_study_stable(tmp_path, "smoke-v1")
+    except RuntimeError as exc:  # Docker imajı yoksa ortam kısıtı
+        pytest.skip(f"Docker imajı yok: {exc}")
+
+    rows = build_matrix(tmp_path, "smoke-v1")
+    expected = sorted(stable_run_id(r) for r in rows)
+    written = [
+        json.loads(line)["run_id"]
+        for line in (tmp_path / "artifacts/smoke-v1/matrix.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert written == expected, "matrix.jsonl stable ID sırası yanlış"
+    assert summary["runs"] == len(rows)
+
+    lock = json.loads((tmp_path / "artifacts/smoke-v1/freeze.lock.json").read_text(encoding="utf-8"))
+    assert [r["run_id"] for r in lock["matrix"]] == expected

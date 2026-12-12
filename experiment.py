@@ -25,6 +25,7 @@ from evalcore.injectors.registry import register_injector
 from evalcore.judge import ensure_blind_mapping
 from evalcore.probes.builtin import register_probe_analyzer
 from evalcore.runner import (
+    collect_study_hashes,
     freeze_study,
     grade_study,
     load_or_verify_freeze,
@@ -1436,6 +1437,55 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
     return report
 
 
+MODEL_SLUGS = {
+    "claude-opus-5-5": "opus",
+    "claude-sonnet-5-5": "sonnet",
+    "claude-haiku-5-5": "haiku",
+    "gpt-6.2-sol": "sol",
+    "gpt-6-luna": "luna",
+}
+
+
+def stable_run_id(row: MatrixRow) -> str:
+    """Konumdan bağımsız run ID'si: task/koşul/model/tekrar.
+
+    evalcore `build_matrix` satırları seed ile karıştırıp ID'leri sırayla veriyor; bir blok
+    eklenince tüm ID'ler kayıyordu (CAL-001 başka hücreye düşüyordu). Bu şema, satır kümesi
+    değişse bile eski satırların ID'sini korur.
+    """
+    prefix = "CAL" if str(row.phase) == "calibration" else "RUN"
+    task_token = str(row.task_id).split("_")[0]
+    model_token = MODEL_SLUGS.get(str(row.model), str(row.model).replace(".", ""))
+    return f"{prefix}-{task_token}-{row.condition}-{model_token}-{int(row.repeat)}"
+
+
+def freeze_study_stable(root: Path, study_id: str) -> dict[str, Any]:
+    """Core freeze'un üstüne konumdan bağımsız run ID'leri yazar (evalcore değişmez)."""
+    lock = freeze_study(root, study_id)
+    rows = build_matrix(root, study_id)
+    for row in rows:
+        row.run_id = stable_run_id(row)
+    rows.sort(key=lambda r: r.run_id)
+    ids = [r.run_id for r in rows]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"stable_run_id çakışması: {study_id} ({len(ids) - len(set(ids))} çift)")
+
+    lock = lock.model_copy(update={"matrix": rows})
+    sdir = study_dir(root, study_id)
+    (sdir / "matrix.jsonl").write_text(
+        "".join(row.model_dump_json() + "\n" for row in rows), encoding="utf-8"
+    )
+    (sdir / "freeze.lock.json").write_text(lock.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return {
+        "study_id": study_id,
+        "runs": len(rows),
+        "docker_image_id": lock.docker_image_id,
+        "file_hashes": len(collect_study_hashes(root)),
+        "first_ids": ids[:3],
+        "last_ids": ids[-3:],
+    }
+
+
 def rejudge_study(
     root: Path,
     study_id: str = "calibration-v1",
@@ -1690,9 +1740,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["all_ok"] else 1
 
     if args.cmd == "freeze":
-        lock = freeze_study(REPO_ROOT, args.study)
+        summary = freeze_study_stable(REPO_ROOT, args.study)
         extra_hashes = write_extra_hashes(REPO_ROOT, args.study)
-        print(f"Frozen {args.study}: {len(lock.matrix)} runs, image={lock.docker_image_id}, extra_hashes={len(extra_hashes)}")
+        print(
+            f"Frozen {args.study}: {summary['runs']} runs, image={summary['docker_image_id']}, "
+            f"extra_hashes={len(extra_hashes)}, ids={summary['first_ids']}..{summary['last_ids']}"
+        )
         return 0
 
     if args.cmd in ("smoke", "calibrate", "run"):

@@ -67,6 +67,8 @@ Kapı 0 geçilmeden hiçbir koşu (smoke dâhil) başlatılmaz. Her madde CLI'de
 | **B — yeni freeze gerekmez** | `DESIGN.md`, `PROTOCOL.md`, `tests/`, `artifacts/` rapor ve log çıktıları, tarihsel arşiv | Serbestçe değişebilir; hash kümesi etkilenmez |
 | **C — gri alan** | `experiment.py` içindeki yorum/log/rapor-yolu değişiklikleri | Dosya bütünü hash'landığı için mekanik olarak A. Kural: **veri görülmeden önce kabul, veri görüldükten sonra asla** |
 
+**Koşu kimlikleri (13 Aralık 2026):** `evalcore` matrisi seed ile karıştırıp `CAL-001…` biçiminde sıralı ID verdiği için bir blok eklendiğinde **tüm ID'ler kayıyordu** (mevcut koşu dizinleri başka hücreleri gösteriyordu). Bu yüzden freeze artık `experiment.py freeze` üzerinden yapılır ve ID'ler konumdan bağımsızdır: `CAL-<görev>-<koşul>-<model>-<tekrar>` (ör. `CAL-t4-R0-opus-2`, `RUN-t1-R3-opus-1`). Aynı hücre her zaman aynı ID'yi alır; yeni blok eklemek eski ID'leri değiştirmez (regresyon testi: `test_stable_run_id_survives_new_block`). 13 Aralık'ta yanlış hücrelerde koşan 4 slot `artifacts/historical/misrun-20261213/` altına taşındı (silinmedi); kalan 32 koşu dizini hücrelerine göre stable ID'ye yeniden adlandırıldı.
+
 **Enjeksiyon kilidi:** `evalcore.collect_study_hashes` `injectors/` ve `runners/` dizinlerini hash'lemez. Bu iki dizin `artifacts/<study>/extra_hashes.json` ile ayrıca kilitlenir; `smoke`, `calibrate` ve `run` yolları koşu başlamadan bu dosyayı doğrular (aynı hash fonksiyonu hem freeze hem doğrulamada kullanılır). Uyuşmazlıkta koşu **başlatılmaz**: `[FREEZE DRIFT] ... değişen dosyalar`, çıkış kodu `2`. Dosya yoksa "yeniden freeze gerekli" hatası verilir; sessizce geçilmez.
 
 ---

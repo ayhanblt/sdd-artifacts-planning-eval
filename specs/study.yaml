@@ -99,13 +99,22 @@ studies:
             provider: codex
             effort: medium
       - id: cal-opus-r0
-        tasks: [t1_spec_heavy, t2_plan_heavy, t4_handoff_ledger]
+        tasks: [t2_plan_heavy, t4_handoff_ledger]
         conditions: [R0]
         repetitions: 4
         models:
           - id: claude-opus-5-5
             provider: claude
             effort: medium
+      - id: cal-opus-t1-r0
+        tasks: [t1_spec_heavy]
+        conditions: [R0]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+
 
   explore-v1:
     title: "Bölüm 05 — Exploratory Floor Probes (Haiku & Luna, 8 runs, k=1)"
@@ -187,20 +196,20 @@ studies:
           - id: claude-opus-5-5
             provider: claude
             effort: medium
-      - id: block3-opus-t1
-        tasks: [t1_spec_heavy]
-        conditions: [R0, R3]
-        repetitions: 4
-        models:
-          - id: claude-opus-5-5
-            provider: claude
-            effort: medium
       - id: block3-hybrid-t4
         tasks: [t4_handoff_ledger]
         conditions: [R3_HYBRID]
         repetitions: 4
         models:
           - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+      - id: block3-opus-t1
+        tasks: [t1_spec_heavy]
+        conditions: [R0, R3]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
             provider: claude
             effort: medium
 
