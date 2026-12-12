@@ -155,12 +155,14 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı A (Sıkı Tavan)** | `R0` ortalama Ürün Puanı | **`< 7.5`** |
 | **Kapı B (Tutarlılık Tavanı)** | `R0` geçme oranı (`≥ 7.0`) | **`≤ 2/4`** (`pass^4 ≤ 0.0625`) |
 | **Kapı C (Alt Taban)** | `R0` ortalama Ürün Puanı | **`≥ 3.5`** → bant: `3.5 ≤ skor < 7.5` |
-| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testlerin **tamamı** geçer + gerçek kör Jev: `complete` **ve** kapıya giren her kalemde `value == "pass"` **ve** iki bağımsız geçişin ikisinde de `choice == "pass"` **ve** `needs_human_review == false`. **Puan eşiği yok.** Kapıya **4 kalem** girer; **2 kalem bilgi amaçlı** raporlanır (`t2_modular_dag_state_separation`, `t4_upcasting_and_snapshot_compat`), `t3_handoff_policy` ise bu hafta kapsam dışı olduğu için onun 2 kalemi de yalnız bilgi amaçlıdır. |
+| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testlerin **tamamı** geçer + gerçek kör Jev: `complete` **ve** kapıya giren her kalemde `value == "pass"` **ve** iki bağımsız geçişin ikisinde de `choice == "pass"` **ve** `needs_human_review == false`. **Puan eşiği yok.** Kapıya **6 kalem** girer (`t1 x2`, `t2_cli_json_backward_compat`, `t2_modular_dag_state_separation`, `t4_double_entry_and_immutability`, `t4_upcasting_and_snapshot_compat`); yalnız `t3_handoff_policy` kapsam dışı olduğu için onun 2 kalemi bilgi amaçlıdır. |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
 > **Kapı D kalem sayısı:** 4 görev × 2 Jev kalemi = **8 kalem**; kapıya sayılan **6** (`t3_handoff_policy` bu hafta `out_of_scope`, yalnız bilgi amaçlı koşar). "10/10" ifadesi kalem sayısı değil, 0–10 ürün puanı ölçeğinden geliyordu; 12 Aralık 2026 revizyonuyla kaldırıldı.
 >
-> **Kapı D kalem kapsamı (12 Aralık 2026):** Kapıya giren kalemler `t1 x2`, `t2_cli_json_backward_compat`, `t4_double_entry_and_immutability` = **4**. Bilgi amaçlı (kapıya girmez, yalnız raporlanır):
+> **Kapı D kalem kapsamı (13 Aralık 2026 — güncel):** Kapıya **6 kalem** girer. 12 Aralık revizyonunda `t2_modular_dag_state_separation` ve `t4_upcasting_and_snapshot_compat` geçici olarak kapı dışına alınmıştı (metinleri görev kapsamıyla uyuşmuyordu ve o günkü kanıt kesik paketle üretilmişti). **13 Aralık: kesik kanıt düzeltildikten sonra yapılan temiz paketli yargılamada iki kalem de iki geçişte de `pass`** (t2_modular skor 0.69, t4_upcasting 1.00) → **iki kalem kapıya geri alındı.** Yalnız `t3_handoff_policy` görev kapsamı dışı olduğundan onun 2 kalemi bilgi amaçlı kalır.
+>
+> **Tarihsel not (12 Aralık 2026):** Kapıya giren kalemler `t1 x2`, `t2_cli_json_backward_compat`, `t4_double_entry_and_immutability` = **4**. Bilgi amaçlı (kapıya girmez, yalnız raporlanır):
 > - `t2_modular_dag_state_separation` — metin görevin ötesinde: “executor ince olmalı / dairesel import yok / busy-wait yok” görev metninde istenmiyor, “cleanly separated” nesnel ölçülemiyor.
 > - `t4_upcasting_and_snapshot_compat` — metin görev kapsamının gerisinde: kalem “v1 -> v2” diyor, görev “v1 -> v2 -> v3” ve v1/v2/v3 snapshot uyumu istiyor.
 >

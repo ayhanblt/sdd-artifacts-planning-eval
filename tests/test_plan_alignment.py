@@ -39,7 +39,6 @@ from experiment import (
     _golden_jev_evidence_path,
     _study_expected_cells,
     build_calibration_report,
-    build_clean_blind_state,
     build_jev_package,
     collect_extra_hashes,
     collect_gate_e_evidence,
@@ -840,19 +839,6 @@ def test_blind_state_truncates_oversized_package(tmp_path: Path) -> None:
     assert "[patch truncated" not in small
 
 
-def test_informational_item_failure_does_not_block_gate() -> None:
-    """Bilgi amaçlı kalem `fail` olsa bile kapı geçer (kapıya girenler pass)."""
-    jev = _jev(
-        [
-            ("pass", False, _passes("pass", "pass")),
-            ("fail", False, _passes("fail", "fail")),  # item-1: bilgi amaçlı olacak
-        ]
-    )
-    # item-1'i bilgi amaçlı listeye sok: test, sabitin gerçek üyelerini kullanır
-    jev.items[1].item_id = next(iter(GATE_D_INFORMATIONAL_ITEMS))
-    assert golden_jev_passed(jev) is True
-
-
 def test_gate_item_failure_blocks_gate() -> None:
     jev = _jev(
         [
@@ -866,25 +852,19 @@ def test_gate_item_failure_blocks_gate() -> None:
 
 
 def test_informational_items_are_listed_in_checks() -> None:
-    """Rapor dökümü kalem bazında kapıya girip girmediğini ve gerekçeyi gösterir."""
-    informational_id = next(iter(GATE_D_INFORMATIONAL_ITEMS))
-    jev = _jev([("fail", False, _passes("fail", "fail")), ("pass", False, _passes("pass", "pass"))])
-    jev.items[0].item_id = informational_id
+    """Rapor dökümü: kapı görevinde tüm kalemler kapıya girer; kapsam dışı görevde hiçbiri."""
+    jev = _jev([("pass", False, _passes("pass", "pass")), ("pass", False, _passes("pass", "pass"))])
     checks = jev_item_checks(jev)
-    info = next(c for c in checks if c["item_id"] == informational_id)
-    gate = next(c for c in checks if c["item_id"] != informational_id)
-    assert info["counts_toward_gate"] is False
-    assert info["informational_reason"] == GATE_D_INFORMATIONAL_ITEMS[informational_id]
-    assert gate["counts_toward_gate"] is True
+    assert all(c["counts_toward_gate"] is True for c in checks)
+    assert all(c["informational_reason"] is None for c in checks)
 
-    # görev kapsam dışıysa tüm kalemleri bilgi amaçlı
     scoped = jev_item_checks(jev, task_counts_toward_gate=False)
     assert all(c["counts_toward_gate"] is False for c in scoped)
     assert all("kapsam dışı" in (c["informational_reason"] or "") for c in scoped)
 
 
-def test_gate_item_count_is_four() -> None:
-    """Kapıya giren kalem sayısı 4: t1 x2 + t2 cli + t4 double-entry."""
+def test_gate_item_count_is_six() -> None:
+    """Kapıya giren kalem sayısı 6: t1 x2 + t2 x2 + t4 x2 (t3 kapsam dışı)."""
     from evalcore.judge import load_task_judge_items
 
     gate_items: list[str] = []
@@ -893,14 +873,16 @@ def test_gate_item_count_is_four() -> None:
         gate_items.extend(
             item["id"] for item in items if item["id"] not in GATE_D_INFORMATIONAL_ITEMS
         )
-    assert len(gate_items) == 4
+    assert len(gate_items) == 6
     assert set(gate_items) == {
         "t1_decimal_quantization_no_float",
         "t1_clean_modular_boundaries",
         "t2_cli_json_backward_compat",
+        "t2_modular_dag_state_separation",
         "t4_double_entry_and_immutability",
+        "t4_upcasting_and_snapshot_compat",
     }
-
+    assert GATE_D_INFORMATIONAL_ITEMS == {}
 
 def _judge_fixture(tmp_path: Path, patch_text: str = "pkg-A") -> tuple[Path, Path]:
     root = tmp_path / "root"
@@ -919,9 +901,9 @@ def _fake_judge(calls: list[str], existed: list[bool]):
         cache = jev_cache_dir(study)
         calls.append(blind_code)
         existed.append((cache / f"{blind_code}.pass1.response.json").is_file())
-        state_text = kwargs.get("state_text") or build_clean_blind_state(
+        state_text = kwargs.get("state_text") or package_blind_state(
             root_, task_id, study / "runs" / run_id
-        )[0]
+        )
         for pass_no in (1, 2):
             (cache / f"{blind_code}.pass{pass_no}.request.json").write_text(
                 json.dumps({"model": "jev-1.14.0", "state": state_text, "questions": {}}),

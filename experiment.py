@@ -427,20 +427,12 @@ def packager_sha256() -> str:
 # score_fraction ve product_score için EŞİK YOK; ikisi de yalnız raporlanır.
 GATE_D_ITEM_PASSES_REQUIRED = 2
 
-# Kapıya GİRMEYEN kalemler (veri odaklı tek liste). Gerekçe: metinler görev kapsamıyla
-# uyuşmuyor; altın çözüm bu kalemlerin PASS tanımını karşılıyor (denetim kanıtı) ve hakem
-# iki geçişte de fail verdi — kanıt yenilendi, sonuç değişmedi. Rubrik metni düzeltilmediği
-# için kalibrasyon korunuyor; bu kalemler bilgi amaçlı raporlanır.
-GATE_D_INFORMATIONAL_ITEMS: dict[str, str] = {
-    "t2_modular_dag_state_separation": (
-        "Kalem metni görevin ötesinde: 'executor ince olmalı / dairesel import yok / busy-wait yok' "
-        "görev metninde istenmiyor ve 'cleanly separated' nesnel ölçülemiyor."
-    ),
-    "t4_upcasting_and_snapshot_compat": (
-        "Kalem metni görev kapsamının gerisinde: kalem 'v1 -> v2' diyor, görev 'v1 -> v2 -> v3' "
-        "ve v1/v2/v3 snapshot uyumu istiyor."
-    ),
-}
+# Kapıya GİRMEYEN kalemler. 12-13 Aralık 2026'da iki kalem (t2_modular_dag_state_separation,
+# t4_upcasting_and_snapshot_compat) geçici olarak kapı dışındaydı; kesik kanıt düzeltildikten
+# sonra temiz paketle iki geçişte de `pass` aldıkları için 13 Aralık'ta kapıya GERİ ALINDI.
+# Liste artık boş: kapıya 6 kalem giriyor; yalnız `t3_handoff_policy` görev kapsamı dışı olduğu
+# için onun 2 kalemi bilgi amaçlı raporlanır.
+GATE_D_INFORMATIONAL_ITEMS: dict[str, str] = {}
 
 
 def golden_jev_passed(jev: JudgeResult | None) -> bool:
