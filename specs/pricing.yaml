@@ -1,37 +1,45 @@
 schema_version: 1
 currency: USD
-# Fiyatlar 12 Aralık 2026 plan hizalamasında güncel sağlayıcı sayfalarından
-# doğrulanamadı. `price_status: verified` olmayan modellerde değerler
-# "TODO_verify" olarak bırakıldı; freeze öncesi doldurulmalıdır (uydurma değer yok).
-verified_utc: null
+verified_utc: "2026-12-12"
+sources:
+  anthropic: "https://docs.claude.com/en/docs/about-claude/pricing"
+  openai: "https://developers.openai.com/api/docs/pricing"
+notes: |
+  - Fiyatlar Standard kademesidir (Batch/Flex, Fast/priority ve Ultrafast hariç).
+  - cache_write = Anthropic 5m write / OpenAI 30m write; cache_read = cache hits / cached input.
+  - Claude Haiku 5.5 100k token üstü prompt kademesi: input 0.50, output 2.50,
+    5m write 0.625, 1h write 1.00, hits 0.05 (aşağıdaki tablo 100k altı kademeyi taşır).
+  - OpenAI arka plan (background) istekleri 2 saatlik pencerede %30, 8 saatlik pencerede
+    %40 indirimlidir; matris maliyeti standart tarifeyle hesaplanır.
+  - Önceki revizyondaki Opus/Sonnet değerleri bu doğrulamada düzeltildi (12 Aralık 2026).
 models:
   claude-opus-5-5:
-    input_per_mtok: 15.00
-    cache_write_per_mtok: 18.75
-    cache_read_per_mtok: 1.50
-    output_per_mtok: 75.00
-    price_status: verified_2026_12_08
+    input_per_mtok: 4.00
+    cache_write_per_mtok: 5.00
+    cache_read_per_mtok: 0.20
+    output_per_mtok: 20.00
+    price_status: verified_2026_12_12
   claude-sonnet-5-5:
-    input_per_mtok: 3.00
-    cache_write_per_mtok: 3.75
-    cache_read_per_mtok: 0.30
-    output_per_mtok: 15.00
-    price_status: verified_2026_12_08
+    input_per_mtok: 2.00
+    cache_write_per_mtok: 2.50
+    cache_read_per_mtok: 0.10
+    output_per_mtok: 10.00
+    price_status: verified_2026_12_12
   claude-haiku-5-5:
-    input_per_mtok: TODO_verify
-    cache_write_per_mtok: TODO_verify
-    cache_read_per_mtok: TODO_verify
-    output_per_mtok: TODO_verify
-    price_status: TODO_verify
+    input_per_mtok: 0.10
+    cache_write_per_mtok: 0.125
+    cache_read_per_mtok: 0.01
+    output_per_mtok: 0.50
+    price_status: verified_2026_12_12
   gpt-6.2-sol:
-    input_per_mtok: TODO_verify
-    cache_write_per_mtok: TODO_verify
-    cache_read_per_mtok: TODO_verify
-    output_per_mtok: TODO_verify
-    price_status: TODO_verify
+    input_per_mtok: 2.00
+    cache_write_per_mtok: 2.50
+    cache_read_per_mtok: 0.10
+    output_per_mtok: 10.00
+    price_status: verified_2026_12_12
   gpt-6-luna:
-    input_per_mtok: TODO_verify
-    cache_write_per_mtok: TODO_verify
-    cache_read_per_mtok: TODO_verify
-    output_per_mtok: TODO_verify
-    price_status: TODO_verify
+    input_per_mtok: 0.10
+    cache_write_per_mtok: 0.125
+    cache_read_per_mtok: 0.01
+    output_per_mtok: 0.50
+    price_status: verified_2026_12_12

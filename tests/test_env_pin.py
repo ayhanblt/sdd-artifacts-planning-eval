@@ -13,7 +13,7 @@ def test_verify_env_pin_passes_on_repo():
     res = verify_env_pin(REPO_ROOT)
     assert res["status"] == "ok"
     assert res["core_sha"] == "514c384"
-    assert res["models"]["codex_frontier"] == "gpt-6.2-astra"
+    assert res["models"]["codex_frontier"] == "gpt-6.2-sol"
 
 
 def test_verify_env_pin_fails_on_lock_mismatch(tmp_path: Path):

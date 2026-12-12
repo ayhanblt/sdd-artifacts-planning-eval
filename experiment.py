@@ -621,11 +621,13 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
         avg = round(mean(scores), 3) if scores else None
         passes = sum(1 for c in grp if c.passed is True)
         pass_rate = round(passes / len(grp), 4) if grp else 0.0
-        is_frontier = model in ("claude-opus-5-5", "gpt-6.2-astra")
-        floor_min = 3.5 if is_frontier else 2.5
+        # PROTOCOL.md §4.2: kapılar HER model × görev hücresinde geçerlidir
+        # (R0 bandı 3.5 ≤ skor < 7.5 ve geçme oranı ≤ 2/4). Modele özel muafiyet yok.
+        is_frontier = model in ("claude-opus-5-5", "gpt-6.2-sol")
+        floor_min = 3.5
 
         gate_a = avg is not None and avg < 7.5
-        gate_b = (pass_rate <= 0.5) if is_frontier else True
+        gate_b = pass_rate <= 0.5
         gate_c = avg is not None and avg >= floor_min
         cell_ok = bool(gate_a and gate_b and gate_c)
         if not cell_ok:
@@ -636,6 +638,7 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
                 "task_id": tid,
                 "model": model,
                 "n": len(grp),
+                "frontier_label": is_frontier,
                 "mean_product_score": avg,
                 "pass_count": passes,
                 "pass_rate": pass_rate,

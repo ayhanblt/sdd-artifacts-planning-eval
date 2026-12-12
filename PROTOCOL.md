@@ -43,6 +43,18 @@
 4. `models.codex_frontier` (`gpt-6.2-sol`) ile `models.claude_frontier` / `models.claude_workhorse` kimlikleri CLI tarafından kabul edilmelidir; disclosure modeli (`claude_explore`, `codex_explore`) yalnız `explore-v1` için kullanılır ve freeze sonrası hiçbir model kimliği değiştirilemez.
 5. **İmaj Değişmezliği:** Kapı 1 (smoke test), Kapı 2 (kalibrasyon) ve 112 ana koşu arasında `evalcore-base:latest` **asla yeniden derlenmez**.
 
+### 1.3 Gate 0 — Model Kimliği Doğrulama Maddeleri
+
+Kapı 0 geçilmeden hiçbir koşu (smoke dâhil) başlatılmaz. Her madde CLI'den salt okunur doğrulanır:
+
+1. `models.claude_frontier` = `claude-opus-5-5` — Claude Code tarafından kabul edilmeli.
+2. `models.claude_workhorse` = `claude-sonnet-5-5` — kabul edilmeli.
+3. `models.codex_frontier` = `gpt-6.2-sol` — `codex` CLI kataloğunda bulunmalı.
+4. `models.claude_explore` = `claude-haiku-5-5` — yalnız `explore-v1` için.
+5. `models.codex_explore` = `gpt-6-luna` — **varyant teyidi:** `gpt-6-luna` seçildi (`gpt-5.6-luna` legacy kabul edilmez). CLI kataloğunda farklı Luna varyantı görünürse koşu başlatılmaz, Ayhan'a sorulur.
+6. Tüm modellerde `effort = medium` desteklenmeli (`specs/env-pin.json → default_effort`).
+7. `specs/pricing.yaml` içindeki her modelin `price_status: verified_*` olması; `TODO_verify` kalan varsa **freeze kapısında açık madde** olarak raporlanır, maliyet/ROI sütunları o koşu için eksik işaretlenir.
+
 ---
 
 ## 2. Artifact Sözleşmesi, Çok-Oturumlu & Hibrit Orkestrasyon ve Körlük Koruması
