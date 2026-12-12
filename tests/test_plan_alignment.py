@@ -1209,3 +1209,29 @@ def test_rejudge_requires_explicit_stale_freeze(tmp_path: Path) -> None:
     root = _rejudge_fixture(tmp_path)
     with pytest.raises(FrozenInputsDriftError, match="allow-stale-freeze"):
         rejudge_study(root, "calibration-v1")
+
+
+def test_rejudge_dry_run_writes_nothing(tmp_path: Path, monkeypatch) -> None:
+    """--dry-run: hiç yargılama/çağrı yok, dosya yazılmaz, yalnız liste ve paket boyutu."""
+    root = _rejudge_fixture(tmp_path)
+    run = root / "artifacts" / "calibration-v1" / "runs" / "R1"
+    judge_before = (run / "judge.json").read_bytes()
+
+    called: list[str] = []
+    monkeypatch.setattr(
+        "experiment.judge_state_packaged",
+        lambda *a, **k: called.append("judge"),
+    )
+    monkeypatch.setattr("experiment.score_study", lambda *a, **k: called.append("score"))
+    monkeypatch.setattr(
+        "experiment.write_calibration_report", lambda *a, **k: called.append("report")
+    )
+
+    summary = rejudge_study(root, "calibration-v1", allow_stale_freeze=True, dry_run=True)
+
+    assert summary["dry_run"] is True
+    assert summary["rejudged_count"] == 1
+    assert summary["runs"][0]["package_chars"] > 0
+    assert called == [], "dry-run hiçbir adımı çalıştırmamalı"
+    assert (run / "judge.json").read_bytes() == judge_before
+    assert not (run / "judge.prev.json").exists()

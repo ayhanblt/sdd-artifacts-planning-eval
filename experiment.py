@@ -1438,6 +1438,7 @@ def rejudge_study(
     tasks: set[str] | None = None,
     purge_jev_cache: bool = False,
     allow_stale_freeze: bool = False,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     """Mevcut koşuları YERİNDE yeniden yargılar; ajan koşusu tekrar edilmez.
 
@@ -1497,6 +1498,21 @@ def rejudge_study(
                     old_score = None
 
         judge_path = rdir / "judge.json"
+        if dry_run:
+            state = package_blind_state(root, task_id, rdir)
+            rejudged.append(
+                {
+                    "run_id": rid,
+                    "task_id": task_id,
+                    "model": manifest.row.model,
+                    "old_product_score": old_score,
+                    "package_chars": len(state),
+                    "cache_removed": [],
+                    "dry_run": True,
+                }
+            )
+            continue
+
         if judge_path.is_file():
             shutil.copy2(judge_path, rdir / "judge.prev.json")
 
@@ -1514,6 +1530,20 @@ def rejudge_study(
             }
         )
 
+    if dry_run:
+        return {
+            "study_id": study_id,
+            "dry_run": True,
+            "rejudged_count": len(rejudged),
+            "skipped_count": len(skipped),
+            "skipped_runs": skipped,
+            "freeze_note": freeze_note,
+            "purge_jev_cache": purge_jev_cache,
+            "runs": rejudged,
+            "all_gates_passed": None,
+            "report_path": None,
+        }
+
     cards = score_study(root, study_id)
     by_run = {card.run_id: card.product_score for card in cards}
     for row in rejudged:
@@ -1529,6 +1559,7 @@ def rejudge_study(
         "skipped_count": len(skipped),
         "skipped_runs": skipped,
         "freeze_note": freeze_note,
+        "dry_run": False,
         "purge_jev_cache": purge_jev_cache,
         "runs": rejudged,
         "all_gates_passed": report["all_gates_passed"],
@@ -1602,6 +1633,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated task ids to re-judge (default: all runs in the study)",
     )
     p_rej.add_argument("--purge-jev-cache", action="store_true")
+    p_rej.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List runs/packages only; no judging, no writes (no API calls)",
+    )
     p_rej.add_argument(
         "--allow-stale-freeze",
         action="store_true",
@@ -1690,11 +1726,18 @@ def main(argv: list[str] | None = None) -> int:
                 tasks=task_filter,
                 purge_jev_cache=bool(args.purge_jev_cache),
                 allow_stale_freeze=bool(args.allow_stale_freeze),
+                dry_run=bool(getattr(args, "dry_run", False)),
             )
         except FrozenInputsDriftError as exc:
             print(f"[REJUDGE BLOCKED] {exc}", file=sys.stderr)
             return 2
         print(json.dumps(summary, indent=2))
+        if summary.get("dry_run"):
+            print(
+                f"[REJUDGE DRY-RUN] {summary['rejudged_count']} koşu listelendi, "
+                f"{summary['skipped_count']} atlandı (hiçbir yargılama/çağrı yapılmadı)"
+            )
+            return 0
         print(
             f"[REJUDGE] {summary['rejudged_count']} koşu yeniden yargılandı, "
             f"{summary['skipped_count']} atlandı | hücre {summary['cells_passed']}/"
