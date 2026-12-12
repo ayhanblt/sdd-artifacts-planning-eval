@@ -144,7 +144,7 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testler **`10/10`** + gerçek kör Jev **`10/10`** |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
-> **Kanıt yolları:** Kapı D kanıtı `specs/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev); Kapı E kanıtı `specs/harness-support.json` (10/10 smoke). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
+> **Kanıt yolları:** Kapı D kanıtı `specs/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev; dosya görev parmak izi + rubrik SHA-256 taşır, görev/rubrik değişirse kanıt **eskimiş** sayılır); Kapı E kanıtı `specs/harness-support.json` (10/10 smoke, her koşuda `blinding_zero_leak` dâhil). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
 
 ### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)
 

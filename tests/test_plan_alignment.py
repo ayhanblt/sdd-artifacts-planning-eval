@@ -20,7 +20,12 @@ from experiment import (
     _study_expected_cells,
     build_calibration_report,
     collect_gate_e_evidence,
+    gate_d_summary,
+    is_gate_task,
+    load_golden_jev_evidence,
     load_study_spec,
+    rubric_fingerprint,
+    task_fingerprint,
 )
 
 ACTIVE_FILES = (
@@ -224,3 +229,129 @@ def test_gate_e_reports_missing_evidence(tmp_path: Path) -> None:
     assert evidence["passed"] is False
     assert evidence["expected_smoke_runs"] == 10
     assert evidence["observed_smoke_runs"] == 0
+
+
+def test_gate_d_evidence_is_bound_to_task_and_rubric(tmp_path: Path) -> None:
+    """Görev/rubrik değişince eski Jev kanıtı geçerli sayılmaz (eskimiş)."""
+    task_dir = tmp_path / "tasks" / "t1_spec_heavy"
+    task_dir.mkdir(parents=True)
+    (task_dir / "prompt.md").write_text("görev", encoding="utf-8")
+    evidence_dir = tmp_path / "specs" / "golden-jev"
+    evidence_dir.mkdir(parents=True)
+
+    current_task = task_fingerprint(task_dir)
+    current_rubric = rubric_fingerprint(tmp_path)
+    payload = {
+        "schema_version": 1,
+        "task_id": "t1_spec_heavy",
+        "task_fingerprint": current_task,
+        "rubric_sha256": current_rubric,
+        "generated_utc": "2026-12-12T00:00:00Z",
+        "jev": {
+            "run_id": "golden-t1_spec_heavy",
+            "blind_code": "golden",
+            "judge_model": "jev-1.14.0",
+            "items": [],
+            "complete": True,
+        },
+    }
+    path = evidence_dir / "t1_spec_heavy.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert load_golden_jev_evidence(tmp_path, "t1_spec_heavy")["status"] == "ok"
+
+    # Görev metni değişir -> parmak izi değişir -> kanıt eskimiş
+    (task_dir / "prompt.md").write_text("görev v2", encoding="utf-8")
+    stale = load_golden_jev_evidence(tmp_path, "t1_spec_heavy")
+    assert stale["status"] == "stale"
+    assert stale["jev"] is None
+
+    # Eski biçim (sürüm alanı yok) de eskimiş sayılır
+    path.write_text(json.dumps({"run_id": "golden", "items": [], "complete": True}), encoding="utf-8")
+    assert load_golden_jev_evidence(tmp_path, "t1_spec_heavy")["status"] == "stale"
+
+
+def test_gate_d_summary_prioritises_deterministic_failure() -> None:
+    """Deterministik hata, jev_not_run etiketiyle maskelenmez."""
+    failed_det = [
+        {"task_id": "t1", "ok": False, "deterministic_tests_passed": False, "jev_status": "not_run"}
+    ]
+    assert gate_d_summary(failed_det)["status"] == "failed"
+
+    only_jev_missing = [
+        {"task_id": "t1", "ok": False, "deterministic_tests_passed": True, "jev_status": "not_run"}
+    ]
+    assert gate_d_summary(only_jev_missing)["status"] == "jev_not_run"
+
+    stale = [
+        {"task_id": "t1", "ok": False, "deterministic_tests_passed": True, "jev_status": "stale"}
+    ]
+    assert gate_d_summary(stale)["status"] == "jev_stale"
+
+    jev_failed = [
+        {"task_id": "t1", "ok": False, "deterministic_tests_passed": True, "jev_status": "failed"}
+    ]
+    assert gate_d_summary(jev_failed)["status"] == "failed"
+
+    all_pass = [
+        {"task_id": "t1", "ok": True, "deterministic_tests_passed": True, "jev_status": "passed"}
+    ]
+    assert gate_d_summary(all_pass)["status"] == "passed"
+
+
+def test_gate_d_summary_ignores_out_of_scope_tasks() -> None:
+    """Kapsam dışı görev bozuk olsa bile kapı hesabı etkilenmez."""
+    results = [
+        {"task_id": "t1", "ok": True, "deterministic_tests_passed": True, "jev_status": "passed"},
+        {
+            "task_id": "t3_handoff_policy",
+            "ok": False,
+            "counts_toward_gate": False,
+            "deterministic_tests_passed": False,
+            "jev_status": "not_run",
+        },
+    ]
+    summary = gate_d_summary(results)
+    # t3 kapsam dışı: kapı yalnız t1'e bakar ve t1 geçti
+    assert summary["status"] == "passed"
+    assert summary["detail"]["deterministic_failures"] == []
+
+    spec = load_study_spec(REPO_ROOT)
+    flags = {t["id"]: is_gate_task(t) for t in spec["tasks"]}
+    assert flags["t3_handoff_policy"] is False
+    assert flags["t1_spec_heavy"] is True
+
+
+def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
+    """Capture + judge tamam ama körlük kanıtı yoksa Kapı E geçmez."""
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "study.yaml").write_text(
+        (REPO_ROOT / "specs" / "study.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    runs = [
+        {
+            "run_id": f"SMK-{i:03d}",
+            "checks": {
+                "sdd_timeline_present": True,
+                "judge_complete": True,
+                "blinding_zero_leak": False,
+            },
+            "passed": False,
+        }
+        for i in range(1, 11)
+    ]
+    summary = {
+        "study_id": "smoke-v1",
+        "total_count": 10,
+        "all_passed": True,
+        "runs": runs,
+    }
+    (tmp_path / "specs" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
+    evidence = collect_gate_e_evidence(tmp_path)
+    assert evidence["passed"] is False
+    assert evidence["blinding_verified_runs"] == 0
+    assert len(evidence["runs_without_blinding_evidence"]) == 10
+
+    for run in runs:
+        run["checks"]["blinding_zero_leak"] = True
+    (tmp_path / "specs" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
+    assert collect_gate_e_evidence(tmp_path)["passed"] is True

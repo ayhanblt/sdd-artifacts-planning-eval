@@ -19,7 +19,7 @@ from statistics import mean, stdev
 from typing import Any
 
 from evalcore.adapters.registry import get_adapter
-from evalcore.config import build_matrix, load_rubric_spec, load_study_spec
+from evalcore.config import ASSETS_DIR, build_matrix, load_rubric_spec, load_study_spec
 from evalcore.injectors.registry import register_injector
 from evalcore.judge import ensure_blind_mapping
 from evalcore.probes.builtin import register_probe_analyzer
@@ -45,7 +45,11 @@ from evalcore.schemas import (
 from evalcore.scoring import compute_pass_at_1, compute_pass_pow_k, compute_scorecard
 
 from injectors.sdd_protocol import SddProtocolInjector
-from probes.blinding_filter import BlindingBreachError, judge_run_blinded
+from probes.blinding_filter import (
+    BlindingBreachError,
+    build_clean_blind_state,
+    judge_run_blinded,
+)
 from probes.sdd_probe import SddProbeAnalyzer
 from runners.hybrid_handoff import HybridHandoffRunner
 from runners.multi_phase import MultiPhaseRunner, run_regime_a_with_sdd_archive
@@ -295,6 +299,36 @@ def _execute_and_evaluate_study(
 
 
 GOLDEN_JEV_SUBDIR = Path("specs") / "golden-jev"
+GOLDEN_JEV_SCHEMA_VERSION = 1
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+def task_fingerprint(task_dir: Path) -> str:
+    """Görev dosyalarının (prompt + starter + grader + solution) birleşik SHA-256'sı."""
+    h = hashlib.sha256()
+    for p in sorted(task_dir.rglob("*")):
+        if not p.is_file() or "__pycache__" in p.parts:
+            continue
+        h.update(str(p.relative_to(task_dir)).encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _rubric_path(root: Path) -> Path:
+    custom = root / "specs" / "rubric-global.yaml"
+    return custom if custom.is_file() else Path(ASSETS_DIR) / "rubric-global.yaml"
+
+
+def rubric_fingerprint(root: Path) -> str:
+    path = _rubric_path(root)
+    return _sha256_file(path) if path.is_file() else "missing"
 
 
 def _golden_jev_evidence_path(root: Path, task_id: str) -> Path:
@@ -302,21 +336,52 @@ def _golden_jev_evidence_path(root: Path, task_id: str) -> Path:
     return root / GOLDEN_JEV_SUBDIR / f"{task_id}.json"
 
 
-def _load_golden_jev(root: Path, task_id: str) -> JudgeResult | None:
+def load_golden_jev_evidence(root: Path, task_id: str) -> dict[str, Any]:
+    """Jev kanıtını görev/rubrik sürümüne bağlı olarak yükler.
+
+    Dönen `status`: `ok` · `missing` · `stale` (görev/rubrik değişmiş) · `invalid`.
+    `stale`/`invalid` kanıt **geçmiş sayılmaz**.
+    """
     path = _golden_jev_evidence_path(root, task_id)
     if not path.is_file():
-        return None
+        return {"status": "missing", "jev": None, "reason": "kanıt dosyası yok"}
     try:
-        return JudgeResult.model_validate_json(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # bozuk/okunamayan kanıt dosyası = kanıt yok
-        return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "invalid", "jev": None, "reason": f"okunamadı: {exc}"}
+    if not isinstance(data, dict) or data.get("schema_version") != GOLDEN_JEV_SCHEMA_VERSION:
+        return {
+            "status": "stale",
+            "jev": None,
+            "reason": "kanıt biçimi eski (görev/rubrik sürümü yok)",
+        }
+    current_task = task_fingerprint(root / "tasks" / task_id)
+    current_rubric = rubric_fingerprint(root)
+    if (
+        data.get("task_fingerprint") != current_task
+        or data.get("rubric_sha256") != current_rubric
+    ):
+        return {
+            "status": "stale",
+            "jev": None,
+            "reason": "görev veya rubrik değişmiş; Jev kanıtı eskimiş",
+            "recorded_task_fingerprint": data.get("task_fingerprint"),
+            "current_task_fingerprint": current_task,
+            "recorded_rubric_sha256": data.get("rubric_sha256"),
+            "current_rubric_sha256": current_rubric,
+        }
+    try:
+        jev = JudgeResult.model_validate(data.get("jev") or {})
+    except (ValueError, TypeError) as exc:
+        return {"status": "invalid", "jev": None, "reason": f"şema geçersiz: {exc}"}
+    return {"status": "ok", "jev": jev, "reason": "görev ve rubrik sürümü güncel"}
 
 
 def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> JudgeResult:
     """Altın çözüm için GERÇEK kör Jev yolunu çalıştırır — model/API çağrısı YAPAR.
 
     Yalnız `validate-golden --with-jev` ile, ücretli çağrı yetkisi verildiğinde çalıştırılır.
-    Sonuç `specs/golden-jev/<task>.json` olarak saklanır ve kapı kanıtı sayılır.
+    Kanıt `specs/golden-jev/<task>.json` olarak görev/rubrik parmak iziyle saklanır.
     """
     synth_study = root / GOLDEN_JEV_SUBDIR
     run_dir = synth_study / "runs" / task_id
@@ -339,38 +404,83 @@ def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> 
         task_id=task_id,
         blind_code=f"golden-{task_id}",
     )
+    evidence = {
+        "schema_version": GOLDEN_JEV_SCHEMA_VERSION,
+        "task_id": task_id,
+        "task_fingerprint": task_fingerprint(root / "tasks" / task_id),
+        "rubric_sha256": rubric_fingerprint(root),
+        "generated_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "jev": json.loads(jev.model_dump_json()),
+    }
     out = _golden_jev_evidence_path(root, task_id)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(jev.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     return jev
+
+
+def is_gate_task(task_cfg: dict[str, Any]) -> bool:
+    """Kapsam dışı (`status: out_of_scope_*`) görevler kapı hesabına girmez."""
+    return not str(task_cfg.get("status", "")).startswith("out_of_scope")
+
+
+def gate_d_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Kapı D özeti. Deterministik hata, `jev_not_run` etiketiyle maskelenmez."""
+    gate_results = [r for r in results if r.get("counts_toward_gate", True)]
+    det_fail = [r["task_id"] for r in gate_results if r.get("deterministic_tests_passed") is False]
+    jev_failed = [r["task_id"] for r in gate_results if r.get("jev_status") == "failed"]
+    jev_invalid = [r["task_id"] for r in gate_results if r.get("jev_status") == "invalid"]
+    jev_missing = [r["task_id"] for r in gate_results if r.get("jev_status") == "not_run"]
+    jev_stale = [r["task_id"] for r in gate_results if r.get("jev_status") == "stale"]
+
+    if not gate_results:
+        status = "no_tasks"
+    elif all(r.get("ok") for r in gate_results):
+        status = "passed"
+    elif det_fail or jev_failed or jev_invalid:
+        status = "failed"
+    elif jev_missing:
+        status = "jev_not_run"
+    elif jev_stale:
+        status = "jev_stale"
+    else:
+        status = "failed"
+
+    detail = {
+        "deterministic_failures": det_fail,
+        "jev_failed_tasks": jev_failed,
+        "jev_invalid_tasks": jev_invalid,
+        "jev_not_run_tasks": jev_missing,
+        "jev_stale_tasks": jev_stale,
+    }
+    return {"status": status, "detail": detail}
 
 
 def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False) -> dict[str, Any]:
     """Gate D — altın çözüm: deterministik testler + **gerçek kör Jev 10/10**.
 
-    Sentetik `pass` üretilmez (PROTOCOL.md §4.2 Kapı D). Jev kanıtı yoksa görev geçmiş
-    sayılmaz, `jev_status="not_run"` olarak işaretlenir ve freeze öncesi zorunlu madde olur.
-    `with_jev=True` gerçek Jev yolunu çalıştırır; bu ücretli/model çağrısı demektir ve
-    yalnız açık yetkiyle kullanılır.
+    Sentetik `pass` üretilmez (PROTOCOL.md §4.2 Kapı D). Jev kanıtı yoksa veya görev/rubrik
+    değiştiği için eskimişse görev geçmiş sayılmaz. Kapsam dışı görevler (`status:
+    out_of_scope_*`) koşulur ama **bilgi amaçlı** raporlanır, kapıyı etkilemez.
     """
     spec = load_study_spec(root)
     rubric = load_rubric_spec(root)
     results: list[dict[str, Any]] = []
-    all_ok = True
 
     for tcfg in spec.get("tasks", []):
         tid = tcfg["id"]
+        counts_toward_gate = is_gate_task(tcfg)
         task_dir = root / "tasks" / tid
         starter = task_dir / "starter"
         grader_py = task_dir / "grader" / "grade.py"
         if not starter.is_dir() or not grader_py.is_file():
-            all_ok = False
             results.append(
                 {
                     "task_id": tid,
                     "ok": False,
-                    "error": "Missing starter or grader",
+                    "counts_toward_gate": counts_toward_gate,
+                    "deterministic_tests_passed": False,
                     "jev_status": "not_run",
+                    "error": "Missing starter or grader",
                 }
             )
             continue
@@ -388,6 +498,7 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
 
             is_regime_b = (task_dir / "solution_p1.sh").is_file()
             p1_metrics: dict[str, Any] | None = None
+            failed_phase = ""
             if is_regime_b:
                 p1_proc = subprocess.run(
                     ["bash", str(task_dir / "solution_p1.sh")],
@@ -397,36 +508,19 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
                     check=False,
                 )
                 if p1_proc.returncode != 0:
-                    all_ok = False
-                    results.append(
-                        {
-                            "task_id": tid,
-                            "ok": False,
-                            "error": f"solution_p1.sh failed: {p1_proc.stderr}",
-                            "jev_status": "not_run",
-                        }
+                    failed_phase = f"solution_p1.sh failed: {p1_proc.stderr}"
+                else:
+                    if hasattr(g_mod, "grade_phase1"):
+                        p1_metrics = g_mod.grade_phase1(ws, task_dir)
+                    p2_proc = subprocess.run(
+                        ["bash", str(task_dir / "solution_p2.sh")],
+                        cwd=ws,
+                        capture_output=True,
+                        text=True,
+                        check=False,
                     )
-                    continue
-                if hasattr(g_mod, "grade_phase1"):
-                    p1_metrics = g_mod.grade_phase1(ws, task_dir)
-                p2_proc = subprocess.run(
-                    ["bash", str(task_dir / "solution_p2.sh")],
-                    cwd=ws,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if p2_proc.returncode != 0:
-                    all_ok = False
-                    results.append(
-                        {
-                            "task_id": tid,
-                            "ok": False,
-                            "error": f"solution_p2.sh failed: {p2_proc.stderr}",
-                            "jev_status": "not_run",
-                        }
-                    )
-                    continue
+                    if p2_proc.returncode != 0:
+                        failed_phase = f"solution_p2.sh failed: {p2_proc.stderr}"
             else:
                 sol_proc = subprocess.run(
                     ["bash", str(task_dir / "solution.sh")],
@@ -436,16 +530,20 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
                     check=False,
                 )
                 if sol_proc.returncode != 0:
-                    all_ok = False
-                    results.append(
-                        {
-                            "task_id": tid,
-                            "ok": False,
-                            "error": f"solution.sh failed: {sol_proc.stderr}",
-                            "jev_status": "not_run",
-                        }
-                    )
-                    continue
+                    failed_phase = f"solution.sh failed: {sol_proc.stderr}"
+
+            if failed_phase:
+                results.append(
+                    {
+                        "task_id": tid,
+                        "ok": False,
+                        "counts_toward_gate": counts_toward_gate,
+                        "deterministic_tests_passed": False,
+                        "jev_status": "not_run",
+                        "error": failed_phase,
+                    }
+                )
+                continue
 
             grade_res = g_mod.grade(
                 run_id=f"golden-{tid}",
@@ -476,11 +574,12 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
             deterministic_ok = bool(
                 grade_res.gates.all_passed and all(c.passed for c in grade_res.checks)
             )
-            jev = _load_golden_jev(root, tid)
-            if jev is None and with_jev:
-                jev = run_golden_jev(root, tid, starter, ws)
+            evidence = load_golden_jev_evidence(root, tid)
+            if evidence["status"] != "ok" and with_jev:
+                run_golden_jev(root, tid, starter, ws)
+                evidence = load_golden_jev_evidence(root, tid)
 
-            jev_status = "not_run"
+            jev = evidence.get("jev")
             jev_ok = False
             product_score: float | None = None
             if jev is not None:
@@ -489,19 +588,30 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
                 )
                 card = compute_scorecard(dummy_manifest, grade_res, None, jev, rubric)
                 product_score = card.product_score
-                jev_status = "passed" if jev_all_pass else "failed"
                 jev_ok = bool(jev_all_pass and product_score == 10.0)
+                jev_status = "passed" if jev_ok else "failed"
+            else:
+                jev_status = {
+                    "missing": "not_run",
+                    "stale": "stale",
+                    "invalid": "invalid",
+                }.get(str(evidence.get("status")), "not_run")
 
             p1_ok = True if p1_metrics is None else bool(p1_metrics.get("passed", False))
-            task_ok = bool(deterministic_ok and p1_ok and jev_ok)
-            if not task_ok:
-                all_ok = False
+            deterministic_passed = bool(deterministic_ok and p1_ok)
+            task_ok = bool(deterministic_passed and jev_ok)
             results.append(
                 {
                     "task_id": tid,
                     "ok": task_ok,
-                    "deterministic_tests_passed": bool(deterministic_ok and p1_ok),
+                    "counts_toward_gate": counts_toward_gate,
+                    "deterministic_tests_passed": deterministic_passed,
                     "jev_status": jev_status,
+                    "jev_evidence": {
+                        "status": evidence.get("status"),
+                        "reason": evidence.get("reason"),
+                        "path": str(_golden_jev_evidence_path(root, tid).relative_to(root)),
+                    },
                     "product_score": product_score,
                     "gates": grade_res.gates.model_dump(),
                     "phase1_metrics": p1_metrics,
@@ -509,25 +619,23 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
                 }
             )
 
-    if all_ok:
-        gate_d_status = "passed"
-    elif any(r.get("jev_status") == "not_run" for r in results):
-        gate_d_status = "jev_not_run"
-    else:
-        gate_d_status = "failed"
-
+    summary = gate_d_summary(results)
+    gate_results = [r for r in results if r.get("counts_toward_gate", True)]
+    all_ok = bool(gate_results) and all(r.get("ok") for r in gate_results)
     return {
         "all_ok": all_ok,
-        "gate_d_status": gate_d_status,
+        "gate_d_status": summary["status"],
+        "gate_d_detail": summary["detail"],
         "jev_evidence_dir": str(GOLDEN_JEV_SUBDIR),
         "freeze_blocker": (
             None
             if all_ok
-            else "Kapı D: altın çözüm için gerçek kör Jev 10/10 kanıtı yok "
+            else "Kapı D: altın çözüm için gerçek kör Jev 10/10 kanıtı yok veya eskimiş "
             "(validate-golden --with-jev ile üretilmeli; freeze öncesi zorunlu)."
         ),
-        "passed_count": sum(1 for r in results if r["ok"]),
-        "total_count": len(results),
+        "passed_count": sum(1 for r in gate_results if r.get("ok")),
+        "total_count": len(gate_results),
+        "informational_tasks": [r["task_id"] for r in results if not r.get("counts_toward_gate", True)],
         "tasks": results,
     }
 
@@ -648,8 +756,10 @@ def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict
                 else []
             )
 
+            blinding = verify_run_blinding(root, manifest.row.task_id, slot)
             checks: dict[str, bool] = {
                 "not_infra_error": manifest.status != "infra_error",
+                "blinding_zero_leak": bool(blinding.get("verified")),
                 "sdd_timeline_present": timeline_path.is_file() and len(timeline_lines) > 0,
                 "sdd_artifacts_archived": len(sdd_files) > 0,
                 "judge_complete": bool(judge and judge.complete),
@@ -681,6 +791,8 @@ def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict
                     "timeline_events": len(timeline_lines),
                     "sdd_metrics": sdd_meta,
                     "checks": checks,
+                    "blind_state_sha256": blinding.get("blind_state_sha256"),
+                    "blinding_reason": blinding.get("reason"),
                     "passed": all(checks.values()),
                 }
             )
@@ -713,6 +825,33 @@ def _study_expected_cells(spec: dict[str, Any], study_id: str) -> dict[tuple[str
     return expected
 
 
+def verify_run_blinding(root: Path, task_id: str, run_dir: Path) -> dict[str, Any]:
+    """Koşunun Jev girdisinde `.sdd/` veya `/capture/` sızıntısı olmadığını yeniden doğrular.
+
+    `judge_run_blinded` ile aynı soyma/kontrol yolunu kullanır; sonucu
+    `harness-support.json` içine `blinding_zero_leak` olarak yazar.
+    """
+    patch = run_dir / "capture" / "workspace.patch"
+    deliverables = run_dir / "deliverables"
+    if not patch.is_file() and not deliverables.is_dir():
+        return {
+            "verified": False,
+            "reason": "körlük girdisi yok (capture/workspace.patch + deliverables)",
+            "blind_state_sha256": None,
+        }
+    try:
+        state_text, _ = build_clean_blind_state(root, task_id, run_dir)
+    except BlindingBreachError as exc:
+        return {"verified": False, "reason": f"sızıntı: {exc}", "blind_state_sha256": None}
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"verified": False, "reason": f"körlük girdisi okunamadı: {exc}", "blind_state_sha256": None}
+    return {
+        "verified": True,
+        "reason": "0 .sdd/capture sızıntısı",
+        "blind_state_sha256": hashlib.sha256(state_text.encode("utf-8")).hexdigest(),
+    }
+
+
 def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
     """Kapı E — capture ve körlük smoke kanıtı (`specs/harness-support.json`)."""
     spec = load_study_spec(root)
@@ -724,11 +863,16 @@ def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
             summary = json.loads(hs_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             summary = {}
+    runs = summary.get("runs", [])
     missing = [
         r.get("run_id")
-        for r in summary.get("runs", [])
+        for r in runs
         if not (r.get("checks") or {}).get("sdd_timeline_present")
         or not (r.get("checks") or {}).get("judge_complete")
+        or not (r.get("checks") or {}).get("blinding_zero_leak")
+    ]
+    missing_blinding = [
+        r.get("run_id") for r in runs if not (r.get("checks") or {}).get("blinding_zero_leak")
     ]
     passed = bool(
         hs_path.is_file()
@@ -743,6 +887,10 @@ def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
         "expected_smoke_runs": expected_smoke,
         "observed_smoke_runs": int(summary.get("total_count", 0) or 0),
         "missing_capture_or_blinding_runs": missing,
+        "runs_without_blinding_evidence": missing_blinding,
+        "blinding_verified_runs": sum(
+            1 for r in runs if (r.get("checks") or {}).get("blinding_zero_leak")
+        ),
         "passed": passed,
         "detail": (
             "capture ve körlük smoke eksiksiz"
