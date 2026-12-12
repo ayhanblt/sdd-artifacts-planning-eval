@@ -1149,6 +1149,8 @@ def test_rejudge_archives_previous_judge_and_keeps_grade(tmp_path: Path, monkeyp
     assert summary["runs"][0]["old_product_score"] == 5.0
     assert summary["runs"][0]["new_product_score"] == 7.0
     assert summary["runs"][0]["delta"] == 2.0
+    assert summary["runs"][0]["state_chars"] > summary["runs"][0]["package_chars"]
+    assert summary["runs"][0]["omitted_count"] == 0
     assert summary["all_gates_passed"] is True
     assert report_calls == ["calibration-v1"]
 
@@ -1239,7 +1241,11 @@ def test_rejudge_dry_run_writes_nothing(tmp_path: Path, monkeypatch) -> None:
     assert summary["dry_run"] is True
     assert summary["rejudged_count"] == 1
     assert summary["runs"][0]["package_chars"] > 0
+    assert summary["runs"][0]["state_chars"] > summary["runs"][0]["package_chars"]
+    assert summary["runs"][0]["omitted_files"] == []
     assert called == [], "dry-run hiçbir adımı çalıştırmamalı"
+    # dry-run blind mapping yazmamalı
+    assert not (root / "artifacts" / "calibration-v1" / "blind" / "blind-key.json").exists()
     assert (run / "judge.json").read_bytes() == judge_before
     assert not list(run.glob("judge.prev.*.json"))
 

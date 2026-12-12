@@ -696,7 +696,7 @@ def judge_blinded_with_fresh_cache(
         )
     info = {
         "package_sha256": state_sha,
-        "package_chars": len(state),
+        "state_chars": len(state),
         "api_state_truncated": api_truncated,
         "cache_removed": prep["removed"],
         "passes": passes,
@@ -1479,7 +1479,8 @@ def rejudge_study(
         raise FileNotFoundError(f"Koşu dizini yok: {runs_dir}")
 
     run_ids = sorted(p.name for p in runs_dir.iterdir() if (p / "manifest.json").is_file())
-    mapping = ensure_blind_mapping(sdir, run_ids)
+    # dry-run hiçbir şey yazmamalı: blind mapping (blind-key.json) yalnız gerçek yargılamada kurulur.
+    mapping = {} if dry_run else ensure_blind_mapping(sdir, run_ids)
 
     rejudged: list[dict[str, Any]] = []
     skipped: list[str] = []
@@ -1522,6 +1523,7 @@ def rejudge_study(
                     "package_chars": pack_info["chars"],
                     "state_chars": pack_info["state_chars"],
                     "omitted_files": pack_info["omitted"],
+                    "omitted_count": len(pack_info["omitted"]),
                     "cache_removed": [],
                     "dry_run": True,
                 }
@@ -1541,9 +1543,10 @@ def rejudge_study(
                 "task_id": task_id,
                 "model": manifest.row.model,
                 "old_product_score": old_score,
-                "package_chars": info.get("package_chars", pack_info["chars"]),
+                "package_chars": pack_info["chars"],
                 "state_chars": pack_info["state_chars"],
                 "omitted_files": pack_info["omitted"],
+                "omitted_count": len(pack_info["omitted"]),
                 "api_state_truncated": info.get("api_state_truncated", False),
                 "cache_removed": info["cache_removed"],
             }
@@ -1757,10 +1760,17 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(json.dumps(summary, indent=2))
         if summary.get("dry_run"):
+            for row in summary["runs"]:
+                files = row.get("omitted_files") or []
+                print(
+                    f"  {row['run_id']:<8} | {row['task_id']:<20} | paket {row['package_chars']:>6} "
+                    f"| state {row['state_chars']:>6} | atlanan dosya ({len(files)}): "
+                    f"{', '.join(files) if files else '-'}"
+                )
             print(
                 f"[REJUDGE DRY-RUN] {summary['rejudged_count']} koşu listelendi, "
                 f"{summary['skipped_count']} atlandı, atlanan dosya olan koşu: "
-                f"{summary['omitted_file_runs']} (hiçbir yargılama/çağrı yapılmadı)"
+                f"{summary['omitted_file_runs']} (hiçbir yargılama/çağrı/dosya yazımı yapılmadı)"
             )
             return 0
         if summary.get("omitted_file_runs") or summary.get("api_state_truncated_runs"):
