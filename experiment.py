@@ -317,9 +317,12 @@ class FrozenInputsDriftError(RuntimeError):
 
 
 def collect_extra_hashes(root: Path) -> dict[str, str]:
-    """Freeze kilidinin kapsamadığı enjeksiyon/orkestrasyon kodunun SHA-256'ları.
+    """Freeze kilidinin kapsamadığı enjeksiyon/orkestrasyon girdilerinin SHA-256'ları.
 
     `evalcore.collect_study_hashes` bu iki dizini hash'lemediği için ayrı kilitlenir.
+    Kapsam dosya türüyle sınırlı DEĞİLDİR: `injectors/` ve `runners/` altındaki davranışı
+    etkileyen her dosya (`.py`, `.json`, `.yaml`, `.sh`, şablon vb.) kilitlenir; yalnız
+    `__pycache__`, nokta dosyaları ve derlenmiş önbellek artıkları (`.pyc`, `.pyo`) hariç.
     Hem freeze hem doğrulama bu tek fonksiyonu kullanır (kopyala-yapıştır liste yok).
     """
     hashes: dict[str, str] = {}
@@ -327,9 +330,14 @@ def collect_extra_hashes(root: Path) -> dict[str, str]:
         base = root / rel_dir
         if not base.is_dir():
             continue
-        for p in sorted(base.rglob("*.py")):
-            if not p.name.startswith(".") and "__pycache__" not in p.parts:
-                hashes[str(p.relative_to(root))] = _sha256_file(p)
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            if "__pycache__" in p.parts or p.name.startswith("."):
+                continue
+            if p.suffix in (".pyc", ".pyo"):
+                continue
+            hashes[str(p.relative_to(root))] = _sha256_file(p)
     return hashes
 
 
@@ -353,12 +361,18 @@ def verify_extra_hashes(root: Path, study_id: str) -> dict[str, str]:
             f"Yeniden freeze gerekli -> .venv/bin/python experiment.py freeze --study {study_id}"
         )
     try:
-        recorded: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
+        recorded = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise FrozenInputsDriftError(
             f"'{study_id}' için {EXTRA_HASH_FILENAME} okunamadı ({exc}). "
             f"Yeniden freeze gerekli -> .venv/bin/python experiment.py freeze --study {study_id}"
         ) from exc
+    if not isinstance(recorded, dict):
+        raise FrozenInputsDriftError(
+            f"'{study_id}' için {EXTRA_HASH_FILENAME} beklenen biçimde değil "
+            f"({type(recorded).__name__}); sözlük bekleniyordu. "
+            f"Yeniden freeze gerekli -> .venv/bin/python experiment.py freeze --study {study_id}"
+        )
     current = collect_extra_hashes(root)
     changed = sorted(
         key for key in set(recorded) | set(current) if recorded.get(key) != current.get(key)

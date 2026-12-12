@@ -432,6 +432,30 @@ def test_extra_hashes_cover_injectors_and_runners() -> None:
     assert "runners/multi_phase.py" in hashes
 
 
+def test_non_python_assets_are_locked_too(tmp_path: Path) -> None:
+    """Kapsam dosya türüyle sınırlı değil: .json/.yaml/.sh da kilitlenir."""
+    repo = _make_frozen_tmp_repo(tmp_path)
+    (repo / "injectors" / "policy.yaml").write_text("rule: 1\n", encoding="utf-8")
+    (repo / "runners" / "helper.sh").write_text("echo hi\n", encoding="utf-8")
+    with pytest.raises(FrozenInputsDriftError, match="injectors/policy.yaml"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+    write_extra_hashes(repo, "smoke-v1")
+    verify_extra_hashes(repo, "smoke-v1")  # yeni kapsamla yeniden kilitlenince geçer
+
+    (repo / "injectors" / "policy.yaml").write_text("rule: 2\n", encoding="utf-8")
+    with pytest.raises(FrozenInputsDriftError, match="injectors/policy.yaml"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+
+def test_broken_extra_hashes_json_asks_for_refreeze(tmp_path: Path) -> None:
+    """Geçerli ama sözlük olmayan JSON çökme değil, anlaşılır hata üretmeli."""
+    repo = _make_frozen_tmp_repo(tmp_path)
+    (repo / "artifacts" / "smoke-v1" / "extra_hashes.json").write_text("[]\n", encoding="utf-8")
+    with pytest.raises(FrozenInputsDriftError, match="Yeniden freeze gerekli"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+
 def test_extra_hashes_verify_passes_when_unchanged(tmp_path: Path) -> None:
     repo = _make_frozen_tmp_repo(tmp_path)
     verify_extra_hashes(repo, "smoke-v1")  # istisna yok
@@ -463,10 +487,30 @@ def test_missing_extra_hashes_asks_for_refreeze(tmp_path: Path) -> None:
 def test_run_path_rejects_drift_before_any_docker_or_model_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Koşu yolu, enjeksiyon kilidi kırıksa docker/model çağrısından önce durur."""
+    """Koşu yolu, enjeksiyon kilidi kırıksa docker/scheduler çağrısından önce durur.
+
+    `resolve_docker_image` ve `ProviderScheduler` patlatılacak şekilde kurulur; kilit
+    kırıkken bu çağrıların **hiç** yapılmadığı assert edilir. Böylece kontrol ileri bir
+    noktaya taşınırsa test kırmızıya döner.
+    """
     repo = _make_frozen_tmp_repo(tmp_path)
     target = repo / "injectors" / "sdd_protocol.py"
     target.write_text(target.read_text(encoding="utf-8") + "\n# drift\n", encoding="utf-8")
+
+    calls: list[str] = []
+
+    def _boom(name: str):
+        def _inner(*_a, **_k):
+            calls.append(name)
+            raise AssertionError(f"{name} çağrılmamalıydı: kilit kırıkken koşu başlamamalı")
+
+        return _inner
+
     monkeypatch.setattr("experiment.load_or_verify_freeze", lambda *_a, **_k: None)
+    monkeypatch.setattr("experiment.resolve_docker_image", _boom("resolve_docker_image"))
+    monkeypatch.setattr("experiment.ProviderScheduler", _boom("ProviderScheduler"))
+
     with pytest.raises(FrozenInputsDriftError):
         _execute_and_evaluate_study(repo, "smoke-v1")
+
+    assert calls == [], f"kilit kırıkken çağrı yapıldı: {calls}"

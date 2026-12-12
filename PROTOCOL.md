@@ -58,6 +58,8 @@ Kapı 0 geçilmeden hiçbir koşu (smoke dâhil) başlatılmaz. Her madde CLI'de
 ### 1.4 Freeze Sınıflandırması ve `artifacts/` Kuralı
 
 > **Kural:** `artifacts/` elden çıkarılabilir olmalıdır; oradaki her şey silinip yeniden üretilebilir. Üretilemeyen bir şey oraya konmaz.
+>
+> **İstisna:** `freeze.lock.json` ve `extra_hashes.json` de `artifacts/` altında üretilir ama kaynaktan **yeniden freeze** ile yeniden üretilir. Bu iki dosya silinirse kanıt değil **kilit kaybı** olur; koşu durur (`yeniden freeze gerekli`) ve sessizce devam etmez.
 
 | Sınıf | Neler | Sonuç |
 |---|---|---|
