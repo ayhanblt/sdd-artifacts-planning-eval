@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 from evalcore.config import build_matrix
+from evalcore.judge import _format_blind_state
 from evalcore.runner import collect_study_hashes, freeze_study, load_or_verify_freeze
 from evalcore.schemas import (
     GateResults,
@@ -708,17 +709,32 @@ def _golden_workspace(tmp_path: Path, task_id: str, scripts: tuple[str, ...]) ->
 def test_jev_package_is_clean_and_complete(
     tmp_path: Path, task_id: str, scripts: tuple[str, ...], needles: tuple[str, ...]
 ) -> None:
-    """Hakem paketi çöp içermez, kesilmez ve kablolama kanıtını taşır."""
+    """Asıl iddia **son hakem state'i** üzerinde: kesme yok, çöp yok, kablolama var.
+
+    Kesme işaretleri evalcore `_format_blind_state` içinde üretilir; ham pakette aramak
+    yeterli değildir (paket sınırı aşarsa sessizce kesilir).
+    """
     starter, ws = _golden_workspace(tmp_path, task_id, scripts)
     package = build_jev_package(starter, ws)
 
+    # Ham paket: çöp ve bütçe
     assert ".pytest_cache" not in package
     assert "__pycache__" not in package
-    assert "[patch truncated" not in package
-    assert "[deliverable truncated" not in package
-    for needle in needles:
-        assert needle in package, f"{task_id}: pakette '{needle}' yok"
     assert len(package) <= JEV_PACKAGE_MAX_CHARS
+
+    # Son state: gerçek hakem girdisi (kesme burada oluşur)
+    prompt_md = (REPO_ROOT / "tasks" / task_id / "prompt.md").read_text(encoding="utf-8")
+    p2 = REPO_ROOT / "tasks" / task_id / "prompt_p2.md"
+    if p2.is_file():
+        prompt_md += "\n\n=== PHASE 2 SPECIFICATION ===\n" + p2.read_text(encoding="utf-8")
+    empty_deliv = tmp_path / "empty_deliverables"
+    empty_deliv.mkdir()
+    state = _format_blind_state(prompt_md, package, empty_deliv)
+
+    for marker in ("[patch truncated", "[deliverable truncated", "[state truncated"):
+        assert marker not in state, f"{task_id}: son state'te {marker} var"
+    for needle in needles:
+        assert needle in state, f"{task_id}: son state'te '{needle}' yok"
 
 
 def test_jev_package_skips_junk_files(tmp_path: Path) -> None:
@@ -760,14 +776,17 @@ def test_dry_run_judge_builds_package_without_writing_evidence(
         )
 
     monkeypatch.setattr("experiment.judge_run_blinded", fake_judge_run_blinded)
-    evidence_path = _golden_jev_evidence_path(REPO_ROOT, "t2_plan_heavy")
+
+    # GERÇEK artifacts dizinine dokunmamak için geçici kök kullanılır
+    tmp_root = _task_root(tmp_path / "root", "t2_plan_heavy")
+    evidence_path = _golden_jev_evidence_path(tmp_root, "t2_plan_heavy")
     before = evidence_path.read_bytes() if evidence_path.is_file() else None
 
-    run_golden_jev(REPO_ROOT, "t2_plan_heavy", starter, ws, dry_run=True)
+    run_golden_jev(tmp_root, "t2_plan_heavy", starter, ws, dry_run=True)
 
     package = str(captured["package"])
     assert captured["dry_run"] is True
     assert ".pytest_cache" not in package
-    assert "[patch truncated" not in package
     after = evidence_path.read_bytes() if evidence_path.is_file() else None
     assert after == before, "dry-run kanıt dosyasını değiştirmemeli"
+    assert not evidence_path.exists(), "dry-run kanıt yazmamalı"
