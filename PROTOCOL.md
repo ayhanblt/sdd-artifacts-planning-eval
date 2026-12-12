@@ -140,12 +140,12 @@ Performansa bakmadan önce tüm mekanik parçaların iki sağlayıcıda da kusur
 
 ## 4. Freeze Öncesi Kapı 2 — Kalibrasyon ve Tavan Kuralı
 
-Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en çok `32`** koşu. Kalibrasyon verisi ana veriye **katılmaz**.
+Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **`36`** koşu. Kalibrasyon verisi ana veriye **katılmaz**.
 
 ### 4.1 Kapsam (`calibration-v1`)
 - `claude-sonnet-5-5` ve `gpt-6.2-sol`: `T1, T2, T4` × `R0` × `k = 4` → **24 koşu**
-- `claude-opus-5-5`: `T2, T4` × `R0` × `k = 4` → **8 koşu**
-- `T3` bu hafta kapsam dışıdır. Opus kalibrasyonda `T1, T2, T4` × `R0` × `k=4` = **12** koşar.
+- `claude-opus-5-5`: `T1, T2, T4` × `R0` × `k = 4` → **12 koşu**
+- `T3` bu hafta kapsam dışıdır.
 - **Kapsam sınırı:** Ana matriste Opus `T1`'de yalnız `R0/R3` koşar (8 koşu); `R1/R2` olmadığı için Opus'un spec-heavy üstünlüğüne dair iddia kurulmaz, `T1` Opus dilimi yalnız `R3−R0` farkını ve Full SDD dayanıklılığını verir.
 - Altın çözüm kontrolü: her görevde `solution.sh` (Rejim B'de Oturum 1 + Oturum 2 altın çözümleri) çalıştırılır.
 
