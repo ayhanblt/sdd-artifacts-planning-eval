@@ -144,6 +144,8 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testler **`10/10`** + gerçek kör Jev **`10/10`** |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
+> **Kanıt yolları:** Kapı D kanıtı `specs/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev); Kapı E kanıtı `specs/harness-support.json` (10/10 smoke). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
+
 ### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)
 
 > Bir hücrenin ilk `R0` koşusu **`> 7.50`** ise o görevin kalan kalibrasyonu ve ilgili ana blokları **bütün modeller için** beklemeye alınır; görev düşürülmez, eksik hücre başka koşuyla doldurulmaz, modele özel muafiyet yok. Önce bağımsız inceleme sırasıyla veri sızıntısı, zayıf bağımsız/gizli testler, golden ve grader/Jev puanlama kusuru, capture ve izolasyon açığı arar. Kusur varsa görev zorlaştırılmaz, kök neden düzeltilir ve etkilenen kanıt geçersiz işaretlenir. Görev gerçekten kolaysa gizli tuzak eklemeden, belgelenmiş beklenen davranışa bağlı anlamlı çapraz kurallarla zorlaştırılır; görev ve etkilenen protokol/grader dosyaları için yeni sürüm numarası ve gerekçe kaydedilir. Yeni sürümde o görevi kullanan Sonnet, Sol ve Opus hücrelerinin tamamı yeniden kalibre edilir; eski ve yeni sürüm verileri birleştirilmez. `112`, kapılar geçildikten sonra çalıştırılacak matristir; **otomatik koşu yetkisi değildir**.

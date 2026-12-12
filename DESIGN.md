@@ -179,8 +179,9 @@ sdd-artifacts-planning-eval/
 ├── specs/
 │   ├── env-pin.json                 # core_sha, uv.lock sha256, docker_image_id, codex_frontier (gpt-6.2-sol) kesin ID
 │   ├── conditions.yaml              # R0-R4 + R3_HYBRID şema & prompt protokolleri
-│   ├── harness-support.json         # Gate 1 mekanik smoke test çıktısı
-│   ├── calibration-report.json      # Gate 2A + 2B sonuçları
+│   ├── harness-support.json         # Gate 1 mekanik smoke çıktısı (experiment.py üretir)
+│   ├── calibration-report.json      # Gate 2 kalibrasyon sonuçları (A/B/C + D + E)
+│   ├── golden-jev/                  # Gate D: altın çözüm kör Jev kanıtı (validate-golden --with-jev)
 │   └── bias-audit-signoff.md        # Freeze öncesi bağımsız yanlılık denetimi
 ├── injectors/
 │   └── sdd_protocol.py              # Harness-bağımsız .sdd/ talimatı + native Plan Mode kapalı
@@ -190,6 +191,7 @@ sdd-artifacts-planning-eval/
 ├── probes/
 │   ├── sdd_probe.py                 # artifact_compliance, pre_code_order, drift, tdd_red_green
 │   └── blinding_filter.py           # Jev öncesi .sdd/ soyma ve 0-sızıntı doğrulama
+├── artifacts/historical/             # Eski eksenle üretilmiş smoke/kalibrasyon JSON'ları (kapı kanıtı değil)
 └── tasks/
     ├── t1_spec_heavy/               # Rejim A: Fiyatlandırma & Faturalama Motoru + solution.sh
     ├── t2_plan_heavy/               # Rejim A: Workflow Runner DAG & Cancellation + solution.sh

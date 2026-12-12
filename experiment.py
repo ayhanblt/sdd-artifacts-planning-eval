@@ -21,7 +21,7 @@ from typing import Any
 from evalcore.adapters.registry import get_adapter
 from evalcore.config import build_matrix, load_rubric_spec, load_study_spec
 from evalcore.injectors.registry import register_injector
-from evalcore.judge import ensure_blind_mapping, load_task_judge_items
+from evalcore.judge import ensure_blind_mapping
 from evalcore.probes.builtin import register_probe_analyzer
 from evalcore.runner import (
     freeze_study,
@@ -36,7 +36,6 @@ from evalcore.sandbox import resolve_auth_volume, resolve_docker_image
 from evalcore.scheduler.provider import AuthRequiredError, ProviderScheduler
 from evalcore.scheduler.window import ActiveWindow
 from evalcore.schemas import (
-    JudgeItemResult,
     JudgeResult,
     MatrixRow,
     RunManifest,
@@ -158,13 +157,15 @@ def verify_env_pin(root: Path = REPO_ROOT) -> dict[str, Any]:
     if "" in expected_models:
         raise EnvPinError("specs/env-pin.json models must define claude_frontier, claude_workhorse, codex_frontier.")
     study_spec = load_study_spec(root)
-    main_blocks = (study_spec.get("studies") or {}).get("main-v1", {}).get("blocks", [])
-    study_models = {
-        str(m["id"])
-        for blk in main_blocks
-        for m in (blk.get("models") or [])
-    }
-    unknown_models = study_models - expected_models
+    # Ana matris kadar kalibrasyon, smoke ve keşif study'lerindeki modeller de pinli olmalı
+    # (explore-v1: claude-haiku-5-5, gpt-6-luna dâhil).
+    study_models: set[str] = set()
+    for study in (study_spec.get("studies") or {}).values():
+        for blk in study.get("blocks") or []:
+            for m in blk.get("models") or []:
+                study_models.add(str(m["id"]))
+    pinned_models = {str(v) for v in models_cfg.values() if str(v).strip()}
+    unknown_models = study_models - pinned_models
     if unknown_models:
         raise EnvPinError(f"study.yaml uses unpinned model(s): {sorted(unknown_models)}")
 
@@ -293,8 +294,65 @@ def _execute_and_evaluate_study(
     return score_study(root, study_id)
 
 
-def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Run golden solutions for all 4 tasks and verify 10.0 / 10.0 (Gate D)."""
+GOLDEN_JEV_SUBDIR = Path("specs") / "golden-jev"
+
+
+def _golden_jev_evidence_path(root: Path, task_id: str) -> Path:
+    """Gate D'nin gerçek kör Jev kanıt dosyası (altın çözüm başına tek JSON)."""
+    return root / GOLDEN_JEV_SUBDIR / f"{task_id}.json"
+
+
+def _load_golden_jev(root: Path, task_id: str) -> JudgeResult | None:
+    path = _golden_jev_evidence_path(root, task_id)
+    if not path.is_file():
+        return None
+    try:
+        return JudgeResult.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # bozuk/okunamayan kanıt dosyası = kanıt yok
+        return None
+
+
+def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> JudgeResult:
+    """Altın çözüm için GERÇEK kör Jev yolunu çalıştırır — model/API çağrısı YAPAR.
+
+    Yalnız `validate-golden --with-jev` ile, ücretli çağrı yetkisi verildiğinde çalıştırılır.
+    Sonuç `specs/golden-jev/<task>.json` olarak saklanır ve kapı kanıtı sayılır.
+    """
+    synth_study = root / GOLDEN_JEV_SUBDIR
+    run_dir = synth_study / "runs" / task_id
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
+    (run_dir / "capture").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(workspace, run_dir / "deliverables")
+    diff = subprocess.run(
+        ["git", "diff", "--no-index", "--", str(starter), str(workspace)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    (run_dir / "capture" / "workspace.patch").write_text(diff.stdout, encoding="utf-8")
+
+    jev = judge_run_blinded(
+        root,
+        synth_study,
+        run_id=task_id,
+        task_id=task_id,
+        blind_code=f"golden-{task_id}",
+    )
+    out = _golden_jev_evidence_path(root, task_id)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(jev.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return jev
+
+
+def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False) -> dict[str, Any]:
+    """Gate D — altın çözüm: deterministik testler + **gerçek kör Jev 10/10**.
+
+    Sentetik `pass` üretilmez (PROTOCOL.md §4.2 Kapı D). Jev kanıtı yoksa görev geçmiş
+    sayılmaz, `jev_status="not_run"` olarak işaretlenir ve freeze öncesi zorunlu madde olur.
+    `with_jev=True` gerçek Jev yolunu çalıştırır; bu ücretli/model çağrısı demektir ve
+    yalnız açık yetkiyle kullanılır.
+    """
     spec = load_study_spec(root)
     rubric = load_rubric_spec(root)
     results: list[dict[str, Any]] = []
@@ -307,7 +365,14 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
         grader_py = task_dir / "grader" / "grade.py"
         if not starter.is_dir() or not grader_py.is_file():
             all_ok = False
-            results.append({"task_id": tid, "ok": False, "error": "Missing starter or grader"})
+            results.append(
+                {
+                    "task_id": tid,
+                    "ok": False,
+                    "error": "Missing starter or grader",
+                    "jev_status": "not_run",
+                }
+            )
             continue
 
         g_spec = importlib.util.spec_from_file_location(f"golden_grader_{tid}", grader_py)
@@ -333,7 +398,14 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
                 )
                 if p1_proc.returncode != 0:
                     all_ok = False
-                    results.append({"task_id": tid, "ok": False, "error": f"solution_p1.sh failed: {p1_proc.stderr}"})
+                    results.append(
+                        {
+                            "task_id": tid,
+                            "ok": False,
+                            "error": f"solution_p1.sh failed: {p1_proc.stderr}",
+                            "jev_status": "not_run",
+                        }
+                    )
                     continue
                 if hasattr(g_mod, "grade_phase1"):
                     p1_metrics = g_mod.grade_phase1(ws, task_dir)
@@ -346,7 +418,14 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
                 )
                 if p2_proc.returncode != 0:
                     all_ok = False
-                    results.append({"task_id": tid, "ok": False, "error": f"solution_p2.sh failed: {p2_proc.stderr}"})
+                    results.append(
+                        {
+                            "task_id": tid,
+                            "ok": False,
+                            "error": f"solution_p2.sh failed: {p2_proc.stderr}",
+                            "jev_status": "not_run",
+                        }
+                    )
                     continue
             else:
                 sol_proc = subprocess.run(
@@ -358,7 +437,14 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
                 )
                 if sol_proc.returncode != 0:
                     all_ok = False
-                    results.append({"task_id": tid, "ok": False, "error": f"solution.sh failed: {sol_proc.stderr}"})
+                    results.append(
+                        {
+                            "task_id": tid,
+                            "ok": False,
+                            "error": f"solution.sh failed: {sol_proc.stderr}",
+                            "jev_status": "not_run",
+                        }
+                    )
                     continue
 
             grade_res = g_mod.grade(
@@ -368,24 +454,6 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
                 task_dir=task_dir,
             )
 
-            jev_items, _ = load_task_judge_items(root, tid)
-            synth_judge = JudgeResult(
-                run_id=f"golden-{tid}",
-                blind_code="golden",
-                judge_model="jev-1.14.0",
-                items=[
-                    JudgeItemResult(
-                        item_id=item["id"],
-                        dimension=item.get("dimension", "code_output_maintainability"),
-                        question=item["question"],
-                        value="pass",
-                        score_fraction=1.0,
-                        source="jev",
-                    )
-                    for item in jev_items
-                ],
-                complete=True,
-            )
             dummy_row = MatrixRow(
                 run_id=f"golden-{tid}",
                 study_id="golden",
@@ -404,29 +472,60 @@ def validate_golden_solutions(root: Path = REPO_ROOT) -> dict[str, Any]:
                 status="completed",
                 started_utc=datetime.now(UTC),
             )
-            card = compute_scorecard(dummy_manifest, grade_res, None, synth_judge, rubric)
+
+            deterministic_ok = bool(
+                grade_res.gates.all_passed and all(c.passed for c in grade_res.checks)
+            )
+            jev = _load_golden_jev(root, tid)
+            if jev is None and with_jev:
+                jev = run_golden_jev(root, tid, starter, ws)
+
+            jev_status = "not_run"
+            jev_ok = False
+            product_score: float | None = None
+            if jev is not None:
+                jev_all_pass = bool(jev.complete) and all(
+                    i.value == "pass" and float(i.score_fraction or 0.0) == 1.0 for i in jev.items
+                )
+                card = compute_scorecard(dummy_manifest, grade_res, None, jev, rubric)
+                product_score = card.product_score
+                jev_status = "passed" if jev_all_pass else "failed"
+                jev_ok = bool(jev_all_pass and product_score == 10.0)
 
             p1_ok = True if p1_metrics is None else bool(p1_metrics.get("passed", False))
-            task_ok = bool(
-                grade_res.gates.all_passed
-                and card.product_score == 10.0
-                and p1_ok
-            )
+            task_ok = bool(deterministic_ok and p1_ok and jev_ok)
             if not task_ok:
                 all_ok = False
             results.append(
                 {
                     "task_id": tid,
                     "ok": task_ok,
-                    "product_score": card.product_score,
+                    "deterministic_tests_passed": bool(deterministic_ok and p1_ok),
+                    "jev_status": jev_status,
+                    "product_score": product_score,
                     "gates": grade_res.gates.model_dump(),
                     "phase1_metrics": p1_metrics,
                     "checks": [c.model_dump() for c in grade_res.checks],
                 }
             )
 
+    if all_ok:
+        gate_d_status = "passed"
+    elif any(r.get("jev_status") == "not_run" for r in results):
+        gate_d_status = "jev_not_run"
+    else:
+        gate_d_status = "failed"
+
     return {
         "all_ok": all_ok,
+        "gate_d_status": gate_d_status,
+        "jev_evidence_dir": str(GOLDEN_JEV_SUBDIR),
+        "freeze_blocker": (
+            None
+            if all_ok
+            else "Kapı D: altın çözüm için gerçek kör Jev 10/10 kanıtı yok "
+            "(validate-golden --with-jev ile üretilmeli; freeze öncesi zorunlu)."
+        ),
         "passed_count": sum(1 for r in results if r["ok"]),
         "total_count": len(results),
         "tasks": results,
@@ -599,46 +698,130 @@ def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict
     return summary
 
 
-def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> dict[str, Any]:
-    """Compute provider-disjoint Gate 2B (A/B/C/D) report -> `specs/calibration-report.json`."""
-    sdir = study_dir(root, study_id)
-    runs_dir = sdir / "runs"
-    cards: list[ScoreCard] = []
-    if runs_dir.is_dir():
-        for slot in sorted(runs_dir.iterdir()):
-            sc = slot / "scorecard.json"
-            if sc.is_file():
-                cards.append(ScoreCard.model_validate_json(sc.read_text(encoding="utf-8")))
+def _study_expected_cells(spec: dict[str, Any], study_id: str) -> dict[tuple[str, str, str], int]:
+    """`study.yaml`dan (task, condition, model) -> beklenen tekrar sayısı; sabit sayı yok."""
+    studies = spec.get("studies") or {}
+    if study_id not in studies:
+        raise KeyError(f"study '{study_id}' specs/study.yaml içinde yok")
+    expected: dict[tuple[str, str, str], int] = {}
+    for block in studies[study_id].get("blocks") or []:
+        reps = int(block.get("repetitions", 1))
+        for tid in block.get("tasks") or []:
+            for cond in block.get("conditions") or []:
+                for model in block.get("models") or []:
+                    expected[(str(tid), str(cond), str(model["id"]))] = reps
+    return expected
 
-    by_tm: dict[tuple[str, str], list[ScoreCard]] = defaultdict(list)
-    for c in cards:
-        by_tm[(c.task_id, c.model)].append(c)
+
+def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
+    """Kapı E — capture ve körlük smoke kanıtı (`specs/harness-support.json`)."""
+    spec = load_study_spec(root)
+    expected_smoke = sum(_study_expected_cells(spec, "smoke-v1").values())
+    hs_path = root / "specs" / "harness-support.json"
+    summary: dict[str, Any] = {}
+    if hs_path.is_file():
+        try:
+            summary = json.loads(hs_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            summary = {}
+    missing = [
+        r.get("run_id")
+        for r in summary.get("runs", [])
+        if not (r.get("checks") or {}).get("sdd_timeline_present")
+        or not (r.get("checks") or {}).get("judge_complete")
+    ]
+    passed = bool(
+        hs_path.is_file()
+        and summary.get("study_id") == "smoke-v1"
+        and int(summary.get("total_count", 0) or 0) == expected_smoke
+        and summary.get("all_passed") is True
+        and not missing
+    )
+    return {
+        "gate": "E",
+        "source": "specs/harness-support.json",
+        "expected_smoke_runs": expected_smoke,
+        "observed_smoke_runs": int(summary.get("total_count", 0) or 0),
+        "missing_capture_or_blinding_runs": missing,
+        "passed": passed,
+        "detail": (
+            "capture ve körlük smoke eksiksiz"
+            if passed
+            else "capture/körlük smoke kanıtı eksik, eski veya farklı study'ye ait"
+        ),
+    }
+
+
+def build_calibration_report(
+    cards: list[ScoreCard],
+    expected: dict[tuple[str, str, str], int],
+    *,
+    study_id: str,
+    gate_d: dict[str, Any],
+    gate_e: dict[str, Any],
+) -> dict[str, Any]:
+    """Kapı 2 raporu — matris tamlığı zorunlu (PROTOCOL.md §4.2).
+
+    Eksik hücre veya eksik tekrar geçmiş sayılmaz: `all_gates_passed` yalnız beklenen
+    tüm hücreler `n == beklenen tekrar` ve geçerli skor sayısı eşitse, Kapı D ve Kapı E
+    de geçtiyse true olur.
+    """
+    by_tcm: dict[tuple[str, str, str], list[ScoreCard]] = defaultdict(list)
+    for card in cards:
+        by_tcm[(card.task_id, card.condition, card.model)].append(card)
 
     cells: list[dict[str, Any]] = []
-    all_ok = True
-    for (tid, model), grp in sorted(by_tm.items()):
+    missing_cells: list[dict[str, Any]] = []
+    incomplete_cells: list[dict[str, Any]] = []
+    all_cells_ok = True
+
+    for key in sorted(expected):
+        tid, cond, model = key
+        reps = expected[key]
+        grp = by_tcm.get(key, [])
         scores = [c.product_score for c in grp if c.product_score is not None]
         avg = round(mean(scores), 3) if scores else None
         passes = sum(1 for c in grp if c.passed is True)
         pass_rate = round(passes / len(grp), 4) if grp else 0.0
-        # PROTOCOL.md §4.2: kapılar HER model × görev hücresinde geçerlidir
-        # (R0 bandı 3.5 ≤ skor < 7.5 ve geçme oranı ≤ 2/4). Modele özel muafiyet yok.
-        is_frontier = model in ("claude-opus-5-5", "gpt-6.2-sol")
-        floor_min = 3.5
 
+        # PROTOCOL.md §4.2: kapılar HER model × görev hücresinde geçerlidir
+        # (taban 3.5, tavan < 7.5, geçme oranı ≤ 2/4). Modele özel muafiyet yok.
+        floor_min = 3.5
         gate_a = avg is not None and avg < 7.5
-        gate_b = pass_rate <= 0.5
+        gate_b = len(grp) > 0 and pass_rate <= 0.5
         gate_c = avg is not None and avg >= floor_min
-        cell_ok = bool(gate_a and gate_b and gate_c)
+        complete = len(grp) == reps and len(scores) == reps
+        p4 = compute_pass_pow_k(grp, k=4) if grp else {"unbiased_pass_pow_k": None}
+        cell_ok = bool(complete and gate_a and gate_b and gate_c)
+
+        if not grp:
+            missing_cells.append(
+                {"task_id": tid, "condition": cond, "model": model, "expected_n": reps, "observed_n": 0}
+            )
+        elif not complete:
+            incomplete_cells.append(
+                {
+                    "task_id": tid,
+                    "condition": cond,
+                    "model": model,
+                    "expected_n": reps,
+                    "observed_n": len(grp),
+                    "valid_scores": len(scores),
+                    "reason": "kanıt eksik",
+                }
+            )
         if not cell_ok:
-            all_ok = False
-        p4 = compute_pass_pow_k(grp, k=4)
+            all_cells_ok = False
+
         cells.append(
             {
                 "task_id": tid,
+                "condition": cond,
                 "model": model,
+                "expected_n": reps,
                 "n": len(grp),
-                "frontier_label": is_frontier,
+                "complete": complete,
+                "evidence_status": "ok" if complete else "kanıt eksik",
                 "mean_product_score": avg,
                 "pass_count": passes,
                 "pass_rate": pass_rate,
@@ -650,16 +833,59 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
             }
         )
 
-    golden = validate_golden_solutions(root)
-    gate_d = bool(golden["all_ok"])
-    report = {
+    gate_d_passed = bool(gate_d.get("passed"))
+    gate_e_passed = bool(gate_e.get("passed"))
+    all_gates = bool(expected) and all_cells_ok and gate_d_passed and gate_e_passed
+
+    return {
         "study_id": study_id,
         "generated_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "total_cards": len(cards),
-        "gate_d_golden_all_10": gate_d,
-        "all_gates_passed": bool(all_ok and gate_d and len(cells) > 0),
+        "scope": {
+            "expected_cell_count": len(expected),
+            "observed_cell_count": len(by_tcm),
+            "missing_cell_count": len(missing_cells),
+            "incomplete_cell_count": len(incomplete_cells),
+            "matrix_complete": not missing_cells and not incomplete_cells,
+        },
+        "missing_cells": missing_cells,
+        "incomplete_cells": incomplete_cells,
+        "gate_d": gate_d,
+        "gate_d_golden_all_10": gate_d_passed,
+        "gate_e": gate_e,
+        "all_gates_passed": all_gates,
         "cells": cells,
     }
+
+
+def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> dict[str, Any]:
+    """Kapı 2 (A/B/C) + Kapı D + Kapı E raporunu yazar -> `specs/calibration-report.json`."""
+    spec = load_study_spec(root)
+    expected = _study_expected_cells(spec, study_id)
+
+    sdir = study_dir(root, study_id)
+    runs_dir = sdir / "runs"
+    cards: list[ScoreCard] = []
+    if runs_dir.is_dir():
+        for slot in sorted(runs_dir.iterdir()):
+            sc = slot / "scorecard.json"
+            if sc.is_file():
+                cards.append(ScoreCard.model_validate_json(sc.read_text(encoding="utf-8")))
+
+    golden = validate_golden_solutions(root)
+    gate_d = {
+        "gate": "D",
+        "status": golden.get("gate_d_status"),
+        "passed": bool(golden.get("all_ok")),
+        "jev_evidence_dir": golden.get("jev_evidence_dir"),
+        "detail": golden.get("freeze_blocker")
+        or "deterministik testler + gerçek kör Jev 10/10",
+    }
+    gate_e = collect_gate_e_evidence(root)
+
+    report = build_calibration_report(
+        cards, expected, study_id=study_id, gate_d=gate_d, gate_e=gate_e
+    )
     (root / "specs" / "calibration-report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
@@ -671,12 +897,19 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("check-env", help="Run Gate 0 env-pin checks (PROTOCOL.md §1.2)")
-    sub.add_parser("validate-golden", help="Verify golden solutions pass 10.0/10.0 (Gate D)")
+    p_golden = sub.add_parser(
+        "validate-golden", help="Verify golden solutions: deterministic tests + real blind Jev (Gate D)"
+    )
+    p_golden.add_argument(
+        "--with-jev",
+        action="store_true",
+        help="Run the real blind Jev path (paid/model calls) and store specs/golden-jev evidence",
+    )
 
     p_freeze = sub.add_parser("freeze", help="Freeze study specs & hashes")
     p_freeze.add_argument("--study", default="main-v1")
 
-    for cname in ("smoke", "precheck", "calibrate", "run"):
+    for cname in ("smoke", "calibrate", "run"):
         pc = sub.add_parser(cname, help=f"Execute {cname} study")
         if cname == "run":
             pc.add_argument("--study", default="main-v1")
@@ -706,7 +939,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "validate-golden":
-        res = validate_golden_solutions(REPO_ROOT)
+        res = validate_golden_solutions(REPO_ROOT, with_jev=bool(args.with_jev))
         print(json.dumps(res, indent=2))
         return 0 if res["all_ok"] else 1
 
@@ -726,10 +959,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Frozen {args.study}: {len(lock.matrix)} runs, image={lock.docker_image_id}, extra_hashes={len(extra_hashes)}")
         return 0
 
-    if args.cmd in ("smoke", "precheck", "calibrate", "run"):
+    if args.cmd in ("smoke", "calibrate", "run"):
         study_map = {
             "smoke": "smoke-v1",
-            "precheck": "precheck-v1",
             "calibrate": "calibration-v1",
             "run": getattr(args, "study", "main-v1"),
         }
