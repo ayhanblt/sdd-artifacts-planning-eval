@@ -1,18 +1,37 @@
 schema_version: 1
 currency: USD
+# Fiyatlar 12 Aralık 2026 plan hizalamasında güncel sağlayıcı sayfalarından
+# doğrulanamadı. `price_status: verified` olmayan modellerde değerler
+# "TODO_verify" olarak bırakıldı; freeze öncesi doldurulmalıdır (uydurma değer yok).
+verified_utc: null
 models:
   claude-opus-5-5:
     input_per_mtok: 15.00
     cache_write_per_mtok: 18.75
     cache_read_per_mtok: 1.50
     output_per_mtok: 75.00
+    price_status: verified_2026_12_08
   claude-sonnet-5-5:
     input_per_mtok: 3.00
     cache_write_per_mtok: 3.75
     cache_read_per_mtok: 0.30
     output_per_mtok: 15.00
-  gpt-6.2-astra:
-    input_per_mtok: 2.50
-    cache_write_per_mtok: 2.50
-    cache_read_per_mtok: 0.25
-    output_per_mtok: 10.00
+    price_status: verified_2026_12_08
+  claude-haiku-5-5:
+    input_per_mtok: TODO_verify
+    cache_write_per_mtok: TODO_verify
+    cache_read_per_mtok: TODO_verify
+    output_per_mtok: TODO_verify
+    price_status: TODO_verify
+  gpt-6.2-sol:
+    input_per_mtok: TODO_verify
+    cache_write_per_mtok: TODO_verify
+    cache_read_per_mtok: TODO_verify
+    output_per_mtok: TODO_verify
+    price_status: TODO_verify
+  gpt-6-luna:
+    input_per_mtok: TODO_verify
+    cache_write_per_mtok: TODO_verify
+    cache_read_per_mtok: TODO_verify
+    output_per_mtok: TODO_verify
+    price_status: TODO_verify

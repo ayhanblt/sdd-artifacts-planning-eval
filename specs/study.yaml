@@ -48,23 +48,23 @@ studies:
     effort: medium
     blocks:
       - id: smoke-opus-sdd
-        tasks: [t1_spec_heavy]
+        tasks: [t2_plan_heavy]
         conditions: [R1, R2, R3, R4]
         repetitions: 1
         models:
           - id: claude-opus-5-5
             provider: claude
             effort: medium
-      - id: smoke-gpt-sdd
-        tasks: [t1_spec_heavy]
+      - id: smoke-sol-sdd
+        tasks: [t2_plan_heavy]
         conditions: [R1, R2, R3, R4]
         repetitions: 1
         models:
-          - id: gpt-6.2-astra
+          - id: gpt-6.2-sol
             provider: codex
             effort: medium
       - id: smoke-regime-b
-        tasks: [t3_handoff_policy]
+        tasks: [t4_handoff_ledger]
         conditions: [R3]
         repetitions: 1
         models:
@@ -72,7 +72,7 @@ studies:
             provider: claude
             effort: medium
       - id: smoke-hybrid
-        tasks: [t1_spec_heavy]
+        tasks: [t4_handoff_ledger]
         conditions: [R3_HYBRID]
         repetitions: 1
         models:
@@ -80,111 +80,115 @@ studies:
             provider: claude
             effort: medium
 
-  precheck-v1:
-    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck (8 runs)"
-    seed: 20260502
-    phase: calibration
-    effort: medium
-    blocks:
-      - id: precheck-frontier-r0
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0]
-        repetitions: 1
-        models:
-          - id: claude-opus-5-5
-            provider: claude
-            effort: medium
-          - id: gpt-6.2-astra
-            provider: codex
-            effort: medium
-
-  precheck-v2:
-    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck Round 2 (8 runs)"
-    seed: 20260512
-    phase: calibration
-    effort: medium
-    blocks:
-      - id: precheck-frontier-r0-v2
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0]
-        repetitions: 1
-        models:
-          - id: claude-opus-5-5
-            provider: claude
-            effort: medium
-          - id: gpt-6.2-astra
-            provider: codex
-            effort: medium
-
-  precheck-v3:
-    title: "Bölüm 05 — Gate 2A k=1 Ceiling Precheck Round 3 (8 runs)"
-    seed: 20260513
-    phase: calibration
-    effort: medium
-    blocks:
-      - id: precheck-frontier-r0-v3
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0]
-        repetitions: 1
-        models:
-          - id: claude-opus-5-5
-            provider: claude
-            effort: medium
-          - id: gpt-6.2-astra
-            provider: codex
-            effort: medium
-
   calibration-v1:
-    title: "Bölüm 05 — Gate 2B Provider-Disjoint Calibration (32+4 runs)"
+    title: "Bölüm 05 — Gate 2 Provider-Disjoint R0 Calibration (max 32 runs, k=4)"
     seed: 20260503
     phase: calibration
     effort: medium
+    note: "Ana veriye katılmaz. Toplam koşu en çok 32."
     blocks:
-      - id: cal-frontier-r0
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
+      - id: cal-workhorse-sol-r0
+        tasks: [t1_spec_heavy, t2_plan_heavy, t4_handoff_ledger]
         conditions: [R0]
         repetitions: 4
-        models:
-          - id: claude-opus-5-5
-            provider: claude
-            effort: medium
-          - id: gpt-6.2-astra
-            provider: codex
-            effort: medium
-      - id: cal-sonnet-floor
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0]
-        repetitions: 1
         models:
           - id: claude-sonnet-5-5
             provider: claude
             effort: medium
-
-  main-v1:
-    title: "Bölüm 05 — SDD, Artifacts, Planning & TDD Main Matrix (208 runs)"
-    seed: 202605
-    phase: main
-    effort: medium
-    blocks:
-      - id: block1-opus-frontier
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0, R1, R2, R3, R4]
+          - id: gpt-6.2-sol
+            provider: codex
+            effort: medium
+      - id: cal-opus-r0
+        tasks: [t2_plan_heavy, t4_handoff_ledger]
+        conditions: [R0]
         repetitions: 4
         models:
           - id: claude-opus-5-5
             provider: claude
             effort: medium
-      - id: block2-gpt-frontier
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0, R1, R2, R3, R4]
-        repetitions: 4
+
+  explore-v1:
+    title: "Bölüm 05 — Exploratory Floor Probes (Haiku & Luna, 8 runs, k=1)"
+    seed: 20260504
+    phase: exploratory
+    effort: medium
+    note: "Ana matrise karışmaz; yalnız keşifsel alt taban göstergesi."
+    blocks:
+      - id: explore-haiku
+        tasks: [t1_spec_heavy, t4_handoff_ledger]
+        conditions: [R0, R3]
+        repetitions: 1
         models:
-          - id: gpt-6.2-astra
+          - id: claude-haiku-5-5
+            provider: claude
+            effort: medium
+      - id: explore-luna
+        tasks: [t1_spec_heavy, t4_handoff_ledger]
+        conditions: [R0, R3]
+        repetitions: 1
+        models:
+          - id: gpt-6-luna
             provider: codex
             effort: medium
-      - id: block3-workhorse-handoff
-        tasks: [t1_spec_heavy, t2_plan_heavy, t3_handoff_policy, t4_handoff_ledger]
-        conditions: [R0, R3, R3_HYBRID]
+
+  main-v1:
+    title: "Bölüm 05 — SDD, Artifacts, Planning & TDD Main Matrix (112 runs, k=4)"
+    seed: 202605
+    phase: main
+    effort: medium
+    note: "T3 bu hafta kapsam dışı. Codex tarafında model ekseni gpt-6.2-sol ile sınırlıdır."
+    blocks:
+      - id: block1-sonnet-rega
+        tasks: [t1_spec_heavy, t2_plan_heavy]
+        conditions: [R0, R1, R2, R3]
+        repetitions: 4
+        models:
+          - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+      - id: block1-sonnet-t4
+        tasks: [t4_handoff_ledger]
+        conditions: [R0, R3, R4]
+        repetitions: 4
+        models:
+          - id: claude-sonnet-5-5
+            provider: claude
+            effort: medium
+      - id: block2-sol-rega
+        tasks: [t1_spec_heavy, t2_plan_heavy]
+        conditions: [R0, R1, R2, R3]
+        repetitions: 4
+        models:
+          - id: gpt-6.2-sol
+            provider: codex
+            effort: medium
+      - id: block2-sol-t4
+        tasks: [t4_handoff_ledger]
+        conditions: [R0, R3, R4]
+        repetitions: 4
+        models:
+          - id: gpt-6.2-sol
+            provider: codex
+            effort: medium
+      - id: block3-opus-core
+        tasks: [t2_plan_heavy, t4_handoff_ledger]
+        conditions: [R0, R3]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: block3-opus-t4-tdd
+        tasks: [t4_handoff_ledger]
+        conditions: [R4]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: block3-hybrid-t4
+        tasks: [t4_handoff_ledger]
+        conditions: [R3_HYBRID]
         repetitions: 4
         models:
           - id: claude-sonnet-5-5
@@ -221,6 +225,7 @@ tasks:
     archetype: spec_heavy
     target_mechanism: sdd
     regime: A
+    status: active
     title_tr: "T1 — SPEC_HEAVY: Çapraz-Kurallı Fiyatlandırma, Kupon & Faturalama Motoru"
     title_en: "T1 — SPEC_HEAVY: Cross-Rule Pricing, Coupon & Invoicing Engine"
     visual_review: false
@@ -229,6 +234,7 @@ tasks:
     archetype: plan_heavy
     target_mechanism: sdd
     regime: A
+    status: active
     title_tr: "T2 — PLAN_HEAVY: Workflow Runner DAG & İptal Yayılımı Refaktörü"
     title_en: "T2 — PLAN_HEAVY: Multi-Module Workflow Runner DAG & Cancellation Refactor"
     visual_review: false
@@ -237,6 +243,7 @@ tasks:
     archetype: handoff_policy
     target_mechanism: sdd
     regime: B
+    status: out_of_scope_2026_12_12
     execution_mode: multi_turn_fresh_handoff
     title_tr: "T3 — HANDOFF_POLICY: 2 Fazlı Erişim Kontrol & Politika Motoru"
     title_en: "T3 — HANDOFF_POLICY: Two-Phase Access Control & Policy Engine"
@@ -246,6 +253,7 @@ tasks:
     archetype: handoff_ledger
     target_mechanism: sdd
     regime: B
+    status: active
     execution_mode: multi_turn_fresh_handoff
     title_tr: "T4 — HANDOFF_LEDGER: 2 Fazlı Event-Sourced Muhasebe & Şema Evrimi"
     title_en: "T4 — HANDOFF_LEDGER: Two-Phase Event-Sourced Ledger & Schema Evolution"

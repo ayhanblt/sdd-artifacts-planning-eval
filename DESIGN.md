@@ -1,8 +1,8 @@
 # DESIGN — AI Setup Günlüğü · Bölüm 05: SDD, Artifacts, Planning & TDD (`sdd-artifacts-planning-eval`)
 
-> **Durum:** Onaylandı (Yeni Repo Kurulumu & Freeze'e Hazır)  
+> **Durum:** Plan onaylandı (12 Aralık 2026); dokümanlar onaylı matrise hizalanıyor. **Freeze ve ana koşu ayrıca Ayhan'ın açık onayına bağlıdır; 112 koşu otomatik koşu yetkisi değildir.**  
 > **Ortak Motor Kilidi:** `github.com/ayhanblt/agent-eval-core@514c384` *(değiştirilmez)*  
-> **Seri Konumu:** 01 Subagents (52) → 02 Skills (216) → 03 Context/Rules/Memory (272) → 04 Hooks & Guardrails (288) → **05 SDD, Artifacts, Planning & TDD (208 ana + 32 kalibrasyon)** → 06 MCP & Tool Integrations
+> **Seri Konumu:** 01 Subagents (52) → 02 Skills (216) → 03 Context/Rules/Memory (272) → 04 Hooks & Guardrails (288) → **05 SDD, Artifacts, Planning & TDD (112 ana + en çok 32 kalibrasyon)** → 06 MCP & Tool Integrations
 
 ---
 
@@ -16,7 +16,7 @@ Bu çalışma, serinin önceki bölümlerindeki bulguları doğrudan bir sonraki
 - **Bölüm 04 (`hooks-guardrails-eval`) Köprüsü:** Bölüm 04 *çalışma anındaki (runtime)* deterministik denetimi test etti. Bölüm 05 ise **kod-öncesi (front-loaded) yapılandırmanın** etkisini hook karıştırmadan izole eder.
 
 ### Ekolojik Geçerlilik & Tarafsızlık Beyanı
-- **Gerçek Hayat Planlama Modelleri (Frontier-First):** Pratikte planlama ve mimari tasarım düşük katmanlı modellerle değil, üst katman (*frontier*) modellerle yapılır. Bu nedenle tam `R0–R4` eğrisi doğrudan iki sağlayıcının frontier modelleri (`claude-opus-5-5` ve `gpt-6.2`) üzerinde kurulur; iş-atı (`claude-sonnet-5-5`) ise gerçek hayattaki rolü olan **doğrudan karşılaştırma ve `Opus Plan → Sonnet Kod` hibrit devri** içinde test edilir.
+- **Gerçek Hayat Planlama Modelleri (Frontier-First):** Pratikte planlama ve mimari tasarım düşük katmanlı modellerle değil, üst katman (*frontier*) modellerle yapılır. Bu nedenle iki sağlayıcının frontier modelleri — `claude-opus-5-5` ve `gpt-6.2-sol` — karşılaştırmanın omurgasıdır. Maliyet nedeniyle Codex tarafında model ekseni `gpt-6.2-sol` ile sınırlanmıştır. İş-atı `claude-sonnet-5-5`, gerçek hayattaki rolü olan **doğrudan karşılaştırma ve `Opus Plan → Sonnet Kod` hibrit devri** içinde test edilir; Opus'un tam `R0–R4` eğrisi bu hafta kapsam dışıdır (yalnız `T2/T4 × R0/R3`, `T4 × R4` ve `T4` hibrit). `claude-haiku-5-5` ve `gpt-6-luna` yalnızca keşifsel alt taban ölçümünde koşar, ana matrise karışmaz.
 - **Tarafsızlık & Çıkar Beyanı:** Tasarım tartışmaları AI asistanlarla yürütülmüş olup Claude ve OpenAI modelleri bu deneyde denektir. Tüm görevler, artifact şemaları, rubrikler ve hariç tutma kuralları **harness-bağımsız** (Claude'un native `Plan Mode`'u devre dışı) tanımlanmıştır. Freeze öncesinde bağımsız **yanlılık denetim listesi** (`PROTOCOL.md §5`) imzalanacak ve nihai makalede açık çıkar beyanı yer alacaktır.
 
 ---
@@ -28,14 +28,14 @@ Bu çalışma, serinin önceki bölümlerindeki bulguları doğrudan bir sonraki
 - **RQ2 (Plan vs. Spec Ayrımı):** *Nasıl?* odaklı plan (`R1: PLAN.md`) ile *Ne?* odaklı teknik spesifikasyon (`R2: SPEC.md`) arasında başarı farkı var mı ve farklı hata sınıflarını (mimari regresyon vs. çapraz-kural uç durumları) mı önlerler?
 - **RQ3 (Full SDD × Görev Rejimi Etkileşimi):** Tam SDD zinciri (`R3: SPEC + PLAN + TASKS`), tek-oturumlu görevlerde mi (Rejim A) yoksa **oturum sıfırlamalı handoff** görevlerinde mi (Rejim B) anlamlı fark yaratır; basit/tek-oturum bağlamında *over-engineering* sınırı nedir?
 - **RQ4 (Full SDD + TDD & Gerçek Uyum):** Hook zorlaması olmadan `R3` üstüne TDD eklemek (`R4`), kalite ve `pass^4`'ü anlamlı biçimde artırır mı; ajanlar gerçekten `Red → Green` sırasına uyuyor mu?
-- **RQ5 (Model vs. Süreç & Maliyet/ROI):** Hazırlık katmanlarının token, süre ve maliyet yükü göz önüne alındığında; **`Opus Plan → Sonnet Kod` (`R3_HYBRID`)**, **`Sonnet + SDD` (`Sonnet R3`)**, **`Direct Opus` (`Opus R0`)** ve **`Opus + SDD` (`Opus R3`)** stratejilerinin fiyat/performans (Pareto) sıralaması nasıldır?
+- **RQ5 (Model vs. Süreç & Maliyet/ROI):** Hazırlık katmanlarının token, süre ve maliyet yükü göz önüne alındığında; **`Opus Plan → Sonnet Kod` (`R3_HYBRID`, `T4`)**, **`Sonnet + SDD` (`Sonnet R3`)**, **`Direct Sonnet` (`Sonnet R0`)** ve **`Opus + SDD` (`Opus R3`)**, ayrıca **`Direct Sol` (`Sol R0`)** ile **`Sol + SDD` (`Sol R3`)** stratejilerinin fiyat/performans (Pareto) sıralaması nasıldır? *(Opus ve hibrit yalnız `T2/T4` hücrelerinde koştuğu için bu karşılaştırma hücre-bazlı yapılır, modelo özgü genelleme iddiası taşımaz.)*
 
 ### Ön-Kayıtlı Hipotezler
 | ID | Hipotez | Birincil Kontrast | Beklenen Yön & Değerlendirme Kriteri |
 |---|---|---|---|
 | **H1** | **Yapılandırılmış Hazırlık Kazancı** | `R1, R2, R3` vs `R0` (Frontier havuzu) | Ön-hazırlık koşulları yüksek karmaşıklıktaki görevlerde `R0`'a göre daha yüksek Ürün Puanı ve `pass^4` üretir. |
 | **H2** | **Görev–Artifact Eşleşmesi (Spec vs. Plan)** | `T1` içinde `R2` vs `R1`; `T2` içinde `R1` vs `R2` | Çapraz iş kuralı yoğun `T1`'de `SPEC.md` (`R2`), çok-modüllü refaktör `T2`'de `PLAN.md` (`R1`) görece daha yüksek kazanım sağlar. |
-| **H3** | **Rejim B (Context-Reset) Handoff Kaldıracı** | `(R3 − R0)` Rejim B (`T3, T4`) vs Rejim A (`T1, T2`) | Full SDD'nin `R0` üzerindeki net kazancı, bağlamın sıfırlandığı 2-oturumlu Rejim B görevlerinde tek-oturumlu Rejim A'ya göre anlamlı biçimde daha büyüktür. |
+| **H3** | **Rejim B (Context-Reset) Handoff Kaldıracı** | `(R3 − R0)` Rejim B (`T4`) vs Rejim A (`T1, T2`) | Full SDD'nin `R0` üzerindeki net kazancı, bağlamın sıfırlandığı 2-oturumlu Rejim B görevlerinde (`T4`; `T3` bu hafta kapsam dışı) tek-oturumlu Rejim A'ya göre anlamlı biçimde daha büyüktür. |
 | **H4** | **Artifact Drift (Bayat Spec) Riski** | Rejim B içinde Oturum 2'de `.sdd/` güncelleyenler vs güncellemeyenler | Oturum 2 değişim taleplerinde `.sdd/` artifact'lerini güncellemeyen koşularda (`artifact_drift=true`) Oturum 1→2 tutarlılık puanı daha düşüktür. |
 | **H5** | **Hook'suz TDD Marjinal Etkisi & Uyum** | `R4` vs `R3` (+ alt-grup: gerçek `Red→Green` vs uyumsuz/tiyatro) | Hook olmadan `R4`'te tam `Red → Green` uyumu %100'ün altında kalır; ancak gerçek `Red → Green` uygulanan koşularda `pass^4` ve uç-durum doğruluğu `R3`'ün üzerine çıkar. |
 | **H6** | **Hibrit Devir (`Opus Plan → Sonnet Kod`) Verimliliği** | `R3_HYBRID` vs `Sonnet R3`, `Sonnet R0`, `Opus R0`, `Opus R3` | `R3_HYBRID`, `Sonnet R0` ve `Sonnet R3`'ten yüksek puan alır; `Opus R3` maliyetinin belirgin altında kalarak fiyat/performans Pareto cephesinde yer alır. |
@@ -69,7 +69,7 @@ Bu çalışma, serinin önceki bölümlerindeki bulguları doğrudan bir sonraki
 
 ### Dil ve Zorluk Tasarım İlkeleri
 - **4/4 Saf Python (`stdlib + pytest`):** Dil × yöntem karıştırıcısını sıfırlar; harici ağ/DB bağımlılığı yoktur; 8–14 dosyalık gerçekçi başlangıç repoları üzerinde çalışır.
-- **Tavan Önleyici Zorluk Tasarımı (`Opus/GPT-6.2 R0 < 7.5`):** Bölüm 03 ve 04'teki tekrarlı kalibrasyon sorununu önlemek için her görevde baştan en az **3 kırılma ekseni** bulunur: (a) çapraz etkileşimli iş kuralları / uç-durum matrisi, (b) mevcut modüllerle geriye dönük sözleşme uyumu, (c) Rejim B'de bağlam sıfırlamalı değişim talebi.
+- **Tavan Önleyici Zorluk Tasarımı (`Opus/Sol R0 < 7.5`):** Bölüm 03 ve 04'teki tekrarlı kalibrasyon sorununu önlemek için her görevde baştan en az **3 kırılma ekseni** bulunur: (a) çapraz etkileşimli iş kuralları / uç-durum matrisi, (b) mevcut modüllerle geriye dönük sözleşme uyumu, (c) Rejim B'de bağlam sıfırlamalı değişim talebi.
 
 ### Rejim A — Tek Oturumlu Yüksek-Karmaşıklık Görevler
 
@@ -88,6 +88,9 @@ Bu çalışma, serinin önceki bölümlerindeki bulguları doğrudan bir sonraki
 Her iki görevde de koşul fark etmeksizin: **Oturum 1** tamamlanır → **konuşma geçmişi tamamen sıfırlanır** (aynı workspace korunur) → **Oturum 2** temiz bir ajan oturumuyla yeni gereksinimler + mevcut davranış değişiklikleri alır.
 
 #### `T3` — `HANDOFF_POLICY` (2 Fazlı Erişim Kontrol & Politika Motoru)
+
+> **Bu hafta kapsam dışı (12 Aralık 2026):** `T3` ana matriste, kalibrasyonda ve keşif koşularında **çalıştırılmaz**. Görev tanımı, fixture'ları ve gizli testleri tarihsel kayıt olarak korunur; sonraki hafta adayıdır.
+
 - **Oturum 1:** Mevcut 8 dosyalık çekirdek repo üzerine RBAC + kaynak hiyerarşisi miras kuralları + zaman-pencereli geçici yetki + deterministik audit kaydı inşa etme.
 - *(Context Reset — sıfır sohbet geçmişi, aynı workspace)*
 - **Oturum 2 (Değişim + Genişletme):** Yeni oturumdaki ajan, mevcut yapı üzerine şunları ekler: (1) hiyerarşi boyunca **explicit deny precedence**, (2) kısıtlı **yetki devri zinciri (delegation)** ve döngü koruması, (3) her kararın nedenini döndüren yapılandırılmış **`explain()` API'si**, (4) Oturum 1'deki **2 mevcut kuralda davranış değişikliği** (miras öncelik sırası ve süresi dolmuş yetki audit formatı).
@@ -103,20 +106,28 @@ Her iki görevde de koşul fark etmeksizin: **Oturum 1** tamamlanır → **konu�
 
 ## 5. Model Matrisi ve Koşu Bütçesi (`k = 4`)
 
-### Ana Koşu Matrisi — Toplam 208 Ana Koşu
+### Ana Koşu Matrisi — Toplam 112 Ana Koşu
 
-| Blok | Model | Sağlayıcı | Rol | `R0` | `R1` | `R2` | `R3` | `R4` | `R3_HYBRID` | Toplam Koşu |
-|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Blok 1** | `claude-opus-5-5` | Claude Code | Frontier Tam Matris | 16 | 16 | 16 | 16 | 16 | — | **80** |
-| **Blok 2** | `gpt-6.2` *(kesin CLI ID `env-pin.json`'da kilitlenir)* | Codex CLI | Frontier Tam Matris | 16 | 16 | 16 | 16 | 16 | — | **80** |
-| **Blok 3** | `claude-sonnet-5-5` *(+ Faz A Opus)* | Claude Code | Workhorse Handoff Üçgeni | 16 | — | — | 16 | — | 16 | **48** |
-| **Toplam** | **3 Model** | **2 Sağlayıcı** | | **48** | **32** | **32** | **48** | **32** | **16** | **208** |
+| Blok | Model | Sağlayıcı | Görev × Koşul | Koşu |
+|---|---|---|---|---:|
+| **Blok 1** | `claude-sonnet-5-5` | Claude Code | `T1, T2` × `R0, R1, R2, R3` × `k=4` | 32 |
+| | | | `T4` × `R0, R3, R4` × `k=4` | 12 |
+| | | | **Blok 1 toplam** | **44** |
+| **Blok 2** | `gpt-6.2-sol` | Codex CLI | `T1, T2` × `R0, R1, R2, R3` × `k=4` | 32 |
+| | | | `T4` × `R0, R3, R4` × `k=4` | 12 |
+| | | | **Blok 2 toplam** | **44** |
+| **Blok 3** | `claude-opus-5-5` | Claude Code | `T2, T4` × `R0, R3` × `k=4` | 16 |
+| | | | `T4` × `R4` × `k=4` | 4 |
+| | `Opus Plan → Sonnet Kod` (`R3_HYBRID`) | Claude Code | `T4` × `R3_HYBRID` × `k=4` *(tek koşu; iki fazın token/süre/maliyeti ayrı toplanır)* | 4 |
+| | | | **Blok 3 toplam** | **24** |
+| **Toplam** | **3 model + 1 hibrit koşul** | **2 sağlayıcı** | | **112** |
 
-- **Sağlayıcı Dağılımı:** Claude Code = **`128`** koşu (`80` Opus + `32` Sonnet + `16` Hybrid), Codex CLI = **`80`** koşu (`gpt-6.2`).
-- **Ön Koşular (Ana Veriye Karışmaz):**
-  - Kapı 1 — Mekanik Eşdeğerlik & Orkestrasyon Smoke Testi: **`10` koşu**
-  - Kapı 2A — Ucuz `k = 1` Tavan Ön-Elemesi: **`8` koşu** (`opus-5-5` + `gpt-6.2` × `T1–T4` × `R0`)
-  - Kapı 2B — Resmi Sağlayıcı-Ayrık Kalibrasyon (`k = 4`): **`32` koşu** (`opus-5-5` + `gpt-6.2` × `T1–T4` × `R0`) *(+ `4` koşu Sonnet `k=1` alt-taban kontrolü)*
+- **Sağlayıcı Dağılımı:** Claude Code = **`68`** koşu (`44` Sonnet + `20` Opus + `4` hibrit), Codex CLI = **`44`** koşu (`gpt-6.2-sol`).
+- **Kapsam Dışı (bu hafta):** `T3` hiçbir blokta koşmaz; Codex tarafında model ekseni `gpt-6.2-sol` ile sınırlıdır. Opus'un `T1` hücresi ile `R1/R2` koşulları bu matriste yoktur.
+- **Keşif (ana matrise karışmaz):** `claude-haiku-5-5` ve `gpt-6-luna` × `T1, T4` × `R0, R3` × `k = 1` → 4'er koşu (`explore-v1`).
+- **Kalibrasyon (ana veriye karışmaz, en çok `32`):** `Sonnet, Sol` × `T1, T2, T4` × `R0` × `k=4` = **24** + `Opus` × `T2, T4` × `R0` × `k=4` = **8**.
+- **Ön Koşul:** Kapı 1 — Mekanik Eşdeğerlik & Orkestrasyon Smoke Testi: **`10` koşu** (ana veriye karışmaz).
+- **Yetki:** `112`, kapılar geçildikten sonra çalıştırılacak matristir; **otomatik koşu yetkisi değildir**.
 
 ---
 
@@ -150,7 +161,7 @@ Her koşuda özel `probes/sdd_probe.py` tarafından şu sinyaller çıkarılır:
 - **Marjinal Verimlilik (ROI):**
   - `ΔProduct Score / +10k ekstra token` (baz: aynı modelin `R0`'ı)
   - `Δpass^4 / +ekstra dakika`
-  - **Pareto Cephesi (Blok 1 vs Blok 3):** `Sonnet R0` – `Sonnet R3` – `R3_HYBRID` – `Opus R0` – `Opus R3` ekseninde `Ürün Puanı` ve `pass^4` vs. `Maliyet ($)` & `Süre (dk)`.
+  - **Pareto Cephesi (Blok 1/2 vs Blok 3):** `Sonnet R0` – `Sonnet R3` – `Sol R0` – `Sol R3` – `R3_HYBRID` – `Opus R0` – `Opus R3` ekseninde `Ürün Puanı` ve `pass^4` vs. `Maliyet ($)` & `Süre (dk)`.
 
 ---
 
@@ -166,7 +177,7 @@ sdd-artifacts-planning-eval/
 ├── uv.lock                          # SHA-256 specs/env-pin.json'da kilitli
 ├── experiment.py                    # Env-pin doğrulama, Rejim B & Hybrid orkestrasyon, CLI
 ├── specs/
-│   ├── env-pin.json                 # core_sha, uv.lock sha256, docker_image_id, gpt-6.2 kesin ID
+│   ├── env-pin.json                 # core_sha, uv.lock sha256, docker_image_id, codex_frontier (gpt-6.2-sol) kesin ID
 │   ├── conditions.yaml              # R0-R4 + R3_HYBRID şema & prompt protokolleri
 │   ├── harness-support.json         # Gate 1 mekanik smoke test çıktısı
 │   ├── calibration-report.json      # Gate 2A + 2B sonuçları

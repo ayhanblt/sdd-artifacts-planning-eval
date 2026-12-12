@@ -1,7 +1,7 @@
 # PROTOCOL — AI Setup Günlüğü · Bölüm 05: SDD, Artifacts, Planning & TDD (`sdd-artifacts-planning-eval`)
 
-> **Durum:** Onaylandı (Yeni Repo Kurulumu & Freeze'e Hazır)  
-> **Bağlı Tasarım:** [part05_DESIGN.md](file:///Users/ayhanblt/.gemini/antigravity/brain/00a42c35-1f38-4efb-9660-875eac3d2ddc/part05_DESIGN.md)  
+> **Durum:** Plan onaylandı (12 Aralık 2026); doküman onaylı 112 koşuluk matrise hizalandı. **Freeze ve ana koşu ayrıca Ayhan'ın açık onayına bağlıdır.**  
+> **Bağlı Tasarım:** [DESIGN.md](DESIGN.md)  
 > **Değişmez Motor:** `github.com/ayhanblt/agent-eval-core@514c384`
 
 ---
@@ -23,10 +23,15 @@
   "models": {
     "claude_frontier": "claude-opus-5-5",
     "claude_workhorse": "claude-sonnet-5-5",
-    "codex_frontier": "<exact_gpt_6_2_model_id_verified_in_cli>"
+    "codex_frontier": "gpt-6.2-sol",
+    "claude_explore": "claude-haiku-5-5",
+    "codex_explore": "gpt-6-luna"
   },
+  "default_effort": "medium",
   "jev_version": "1.14.0",
-  "frozen_utc": "<ISO-8601>"
+  "pin_revision": "<serbest metin>",
+  "frozen": false,
+  "frozen_utc": null
 }
 ```
 
@@ -35,8 +40,8 @@
 1. Kurulu `agent_eval_core` commit SHA `== "514c384"`.
 2. Diskteki `uv.lock` SHA-256 `== env-pin.json["uv_lock_sha256"]`.
 3. `docker image inspect evalcore-base:latest --format '{{.Id}}'` `== env-pin.json["docker_image_id"]`.
-4. `models.codex_frontier` (GPT-6.2) ve Claude model kimliklerinin CLI tarafından kabul edildiği Gate 1'de doğrulanmıştır ve freeze sonrası değiştirilemez.
-5. **İmaj Değişmezliği:** Kapı 1 (smoke test), Kapı 2 (ön-eleme + kalibrasyon) ve 208 ana koşu arasında `evalcore-base:latest` **asla yeniden derlenmez**.
+4. `models.codex_frontier` (`gpt-6.2-sol`) ile `models.claude_frontier` / `models.claude_workhorse` kimlikleri CLI tarafından kabul edilmelidir; disclosure modeli (`claude_explore`, `codex_explore`) yalnız `explore-v1` için kullanılır ve freeze sonrası hiçbir model kimliği değiştirilemez.
+5. **İmaj Değişmezliği:** Kapı 1 (smoke test), Kapı 2 (kalibrasyon) ve 112 ana koşu arasında `evalcore-base:latest` **asla yeniden derlenmez**.
 
 ---
 
@@ -50,7 +55,7 @@ Her koşulun izinli ve beklenen dosyaları:
 - **`R3` & `R4` & `R3_HYBRID`:** `SPEC.md` (`R2` şeması) + `PLAN.md` (`R1` şeması) + `TASKS.md` (her maddede `[ ]` / `[x]` ve ilgili `AC-*` referansı).
 
 ### 2.2 Rejim B — İki Oturumlu Context-Reset Orkestrasyonu (`runners/multi_phase.py`)
-`T3` ve `T4` görevlerinde **tam bağlam sıfırlaması** şu deterministik adımlarla yürütülür:
+Rejim B görevlerinde (`T4` aktif; `T3` bu hafta kapsam dışı) **tam bağlam sıfırlaması** şu deterministik adımlarla yürütülür:
 1. **Oturum 1:** Sıfır Docker container başlar. Ajan Oturum 1 görev metnini + koşul protokolünü (`R0–R4`) alır ve tamamlar.
 2. **Ara Snapshot (`/capture/phase1-snapshot/`):** Oturum 1 bitince container içinde `git status`, `git diff`, `.sdd/` dosyalarının SHA-256 özeti ve Oturum 1 gizli doğrulama skoru (`/capture/phase1-metrics.json`) kaydedilir.
 3. **Context Reset:** Oturum 1 ajan süreci sonlandırılır; sohbet geçmişi/session ID tamamen atılır. **Aynı `/workspace` dosya sistemi korunarak** tamamen yeni bir ajan oturumu başlatılır.
@@ -63,7 +68,7 @@ Her koşulun izinli ve beklenen dosyaları:
   1. **Faz A (`claude-opus-5-5`):** Yalnızca kod tabanını okuyup `.sdd/SPEC.md`, `.sdd/PLAN.md`, `.sdd/TASKS.md` dosyalarını üretir. `src/` veya `tests/` altında **hiçbir dosya oluşturmaz/değiştirmez**.
   2. **Mekanik İzolasyon Denetimi:** Faz A bitiminde `git diff --name-only` + untracked dosyalar kontrol edilir. `.sdd/` dışında herhangi bir dosya değişmişse `opus_code_leak = true` işaretlenir ve o dosya değişiklikleri **geri alınmaz**; bunun yerine aşağıdaki §6 mekanik kuralı uygulanır (böylece kontamine veri sessizce analize sızmaz).
   3. **Faz B (`claude-sonnet-5-5`):** Konuşma geçmişi sıfır, aynı workspace ile başlar; `.sdd/` artifact'lerini okuyarak kodu ve testleri uygular.
-- **Rejim B (`T3, T4`):** Oturum 1'de `Faz 1A (Opus .sdd/) → Faz 1B (Sonnet kod)` → *Context Reset* → Oturum 2'de `Faz 2A (Opus .sdd/ güncelleme) → Faz 2B (Sonnet kod)` yürütülür. Her iki Opus fazında da `opus_code_leak` denetlenir.
+- **Rejim B (`T4`; `T3` kapsam dışı):** Oturum 1'de `Faz 1A (Opus .sdd/) → Faz 1B (Sonnet kod)` → *Context Reset* → Oturum 2'de `Faz 2A (Opus .sdd/ güncelleme) → Faz 2B (Sonnet kod)` yürütülür. Her iki Opus fazında da `opus_code_leak` denetlenir.
 - **Maliyet/Süre Muhasebesi:** `R3_HYBRID`'in toplam maliyeti = `Opus Faz A (+2A)` + `Sonnet Faz B (+2B)` ayrı ayrı kaydedilip toplanır.
 
 ### 2.4 Zaman-Damgalı Mekanizma İzi (`/capture/sdd-timeline.jsonl`)
@@ -96,41 +101,42 @@ Bu iz üzerinden şunlar sıfır-öznel yargıyla hesaplanır:
 
 ## 3. Freeze Öncesi Kapı 1 — Mekanik Eşdeğerlik & Orkestrasyon Smoke Testi
 
-Performansa bakmadan önce tüm mekanik parçaların iki sağlayıcıda da kusursuz çalıştığı **`10` kontrollü smoke koşusuyla** doğrulanır:
-1. `claude-opus-5-5` × `R1`, `R2`, `R3`, `R4` (4 koşu — `.sdd/` oluşumu, şema ayrımı, `sdd_probe.py` zaman çizelgesi).
-2. `gpt-6.2` × `R1`, `R2`, `R3`, `R4` (4 koşu — CLI model ID doğrulaması, aynı `.sdd/` ve probe eşdeğerliği).
-3. `Rejim B` Context-Reset smoke (1 koşu — Oturum 1 snapshot, sohbet sıfırlama, Oturum 2 aynı workspace).
-4. `R3_HYBRID` smoke (1 koşu — Opus Faz A `opus_code_leak == 0` + Sonnet Faz B devralma + Jev körlük filtresi `0` `.sdd/` sızıntısı).
+Performansa bakmadan önce tüm mekanik parçaların iki sağlayıcıda da kusursuz çalıştığı **`10` kontrollü smoke koşusuyla** doğrulanır (`smoke-v1`; ana veriye karışmaz):
 
-**Geçme Şartı:** `10/10` mekanik doğrulama geçmeden Kapı 2'ye geçilmez; sonuçlar `specs/harness-support.json` içine kilitlenir.
+1. `claude-opus-5-5` × `T2` × `R1, R2, R3, R4` — **4 koşu** (`.sdd/` oluşumu, şema ayrımı, `sdd_probe.py` zaman çizelgesi).
+2. `gpt-6.2-sol` × `T2` × `R1, R2, R3, R4` — **4 koşu** (Codex CLI model ID doğrulaması, aynı `.sdd/` ve probe eşdeğerliği).
+3. `Rejim B` Context-Reset smoke: `T4` × `R3` — **1 koşu** (Oturum 1 snapshot, sohbet sıfırlama, Oturum 2 aynı workspace).
+4. `R3_HYBRID` smoke: `T4` × `R3_HYBRID` — **1 koşu** (Opus Faz A `opus_code_leak == 0` + Sonnet Faz B devralma + Jev körlük filtresi `0` `.sdd/` sızıntısı).
+
+**Geçme Şartı:** `10/10` mekanik doğrulama geçmeden Kapı 2'ye geçilmez; sonuçlar `specs/harness-support.json` içine kilitlenir. Capture veya körlük smoke'u eksik olan koşu geçmiş sayılmaz.
 
 ---
 
-## 4. Freeze Öncesi Kapı 2 — İki Kademeli Sıkı Kalibrasyon (Tavan `< 7.5`)
+## 4. Freeze Öncesi Kapı 2 — Kalibrasyon ve Tavan Kuralı
 
-Bölüm 03 ve 04'teki 3–4 turluk kalibrasyon kaybını önlemek için **iki kademeli süzgeç** ve **`< 7.5` sıkı tavan bandı** uygulanır.
+Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en çok `32`** koşu. Kalibrasyon verisi ana veriye **katılmaz**.
 
-### 4.1 Kademe 2A — Ucuz `k = 1` Ön-Eleme (`8` Koşu)
-- Modeller: `claude-opus-5-5` ve `gpt-6.2`.
-- Kapsam: `T1–T4` × `R0` × `k = 1` (**8 koşu**).
-- **Kural:** Herhangi bir görevde herhangi bir frontier model **`> 7.5`** alırsa resmi `k = 4` kalibrasyona **hiç geçilmez**; görevin çapraz-kural etkileşim matrisi veya Oturum 2 değişim yoğunluğu artırılarak yalnızca o görev yeniden `k = 1` test edilir.
+### 4.1 Kapsam (`calibration-v1`)
+- `claude-sonnet-5-5` ve `gpt-6.2-sol`: `T1, T2, T4` × `R0` × `k = 4` → **24 koşu**
+- `claude-opus-5-5`: `T2, T4` × `R0` × `k = 4` → **8 koşu**
+- `T3` bu hafta kapsam dışıdır; Opus'un `T1` hücresi yoktur.
+- Altın çözüm kontrolü: her görevde `solution.sh` (Rejim B'de Oturum 1 + Oturum 2 altın çözümleri) çalıştırılır.
 
-### 4.2 Kademe 2B — Resmi Sağlayıcı-Ayrık Kalibrasyon (`32` + `4` Koşu)
-- Modeller: `claude-opus-5-5` (`16` koşu) ve `gpt-6.2` (`16` koşu) — **asla tek ortalamada havuzlanmaz**.
-- Kapsam: `T1–T4` × `R0` × `k = 4` (**32 koşu**).
-- Ek güvenlik kontrolü: `claude-sonnet-5-5` × `T1–T4` × `R0` × `k = 1` (**4 koşu**, Blok 3 için alt taban doğrulaması).
-- Altın Çözüm Kontrolü: Her görevde `solution.sh` (Rejim B'de Oturum 1 + Oturum 2 altın çözümleri) çalıştırılır.
+### 4.2 Geçme Kapıları (her model × görev hücresinde, `k = 4`)
 
-### 4.3 Zorunlu Kalibrasyon Geçme Kapıları (4'ü Birden Şart)
+| Kapı | Ölçüt | Şart |
+|---|---|---|
+| **Kapı A (Sıkı Tavan)** | `R0` ortalama Ürün Puanı | **`< 7.5`** |
+| **Kapı B (Tutarlılık Tavanı)** | `R0` geçme oranı (`≥ 7.0`) | **`≤ 2/4`** (`pass^4 ≤ 0.0625`) |
+| **Kapı C (Alt Taban)** | `R0` ortalama Ürün Puanı | **`≥ 3.5`** → bant: `3.5 ≤ skor < 7.5` |
+| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testler **`10/10`** + gerçek kör Jev **`10/10`** |
+| **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
-| Kapı | Ölçüt | `claude-opus-5-5` (`k=4`) | `gpt-6.2` (`k=4`) | `claude-sonnet-5-5` (`k=1`) |
-|---|---|---|---|---|
-| **Kapı A (Sıkı Tavan)** | `R0` ortalama Ürün Puanı | **`< 7.5`** *(tatlı nokta: 5.0–7.2)* | **`< 7.5`** *(tatlı nokta: 5.0–7.2)* | `< 7.5` |
-| **Kapı B (Tutarlılık Tavanı)** | `R0` geçme oranı (`≥ 7.0`) | **`≤ 2/4` (`≤ %50`, `pass^4 ≤ 0.0625`)** | **`≤ 2/4` (`≤ %50`, `pass^4 ≤ 0.0625`)** | — |
-| **Kapı C (Alt Taban)** | `R0` ortalama Ürün Puanı | **`≥ 3.5`** | **`≥ 3.5`** | **`≥ 2.5`** |
-| **Kapı D (Altın Çözüm)** | Referans çözüm skoru | Tüm gizli testler + Jev rubriği **`10.0 / 10.0`** | *(ortak)* | *(ortak)* |
+### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)
 
-> **Freeze Kuralı:** Tüm kapılar geçtikten sonra `tasks/`, `specs/`, `injectors/`, `runners/`, `probes/` hash'lenip dondurulur. Freeze sonrası görev veya rubrikte **tek satır değişiklik yapılamaz**.
+> Bir hücrenin ilk `R0` koşusu **`> 7.50`** ise o görevin kalan kalibrasyonu ve ilgili ana blokları **bütün modeller için** beklemeye alınır; görev düşürülmez, eksik hücre başka koşuyla doldurulmaz, modele özel muafiyet yok. Önce bağımsız inceleme sırasıyla veri sızıntısı, zayıf bağımsız/gizli testler, golden ve grader/Jev puanlama kusuru, capture ve izolasyon açığı arar. Kusur varsa görev zorlaştırılmaz, kök neden düzeltilir ve etkilenen kanıt geçersiz işaretlenir. Görev gerçekten kolaysa gizli tuzak eklemeden, belgelenmiş beklenen davranışa bağlı anlamlı çapraz kurallarla zorlaştırılır; görev ve etkilenen protokol/grader dosyaları için yeni sürüm numarası ve gerekçe kaydedilir. Yeni sürümde o görevi kullanan Sonnet, Sol ve Opus hücrelerinin tamamı yeniden kalibre edilir; eski ve yeni sürüm verileri birleştirilmez. `112`, kapılar geçildikten sonra çalıştırılacak matristir; **otomatik koşu yetkisi değildir**.
+
+> **Freeze Kuralı:** Tüm kapılar geçtikten sonra `tasks/`, `specs/`, `injectors/`, `runners/`, `probes/` hash'lenip dondurulur. Freeze sonrası görev veya rubrikte **tek satır değişiklik yapılamaz**. Freeze ve ana koşu Ayhan'ın **açık onayına** bağlıdır.
 
 ---
 
@@ -168,8 +174,8 @@ Sonuç verileri görüldükten sonra öznel hariç tutma **yasaktır**. Yalnızc
 ## 7. Çalıştırma Topolojisi ve Operasyonel Plan
 
 - **İki Sağlayıcı Paralel Worker:**
-  - Worker 1 (Claude Code): `workers=1` sıralı (OAuth güvenli) — `128` ana koşu (`80` Opus + `32` Sonnet + `16` Hybrid).
-  - Worker 2 (Codex CLI): `workers=1` sıralı — `80` ana koşu (`gpt-6.2`).
+  - Worker 1 (Claude Code): `workers=1` sıralı (OAuth güvenli) — **`68`** ana koşu (`44` Sonnet + `20` Opus + `4` hibrit).
+  - Worker 2 (Codex CLI): `workers=1` sıralı — **`44`** ana koşu (`gpt-6.2-sol`).
 - **Koşu Sırası (Dengeli Karıştırma):** Her sağlayıcı içinde koşullar rastgele/döngüsel sırayla (`R0, R1, R2, R3, R4` blokları dengeli) çalıştırılır; böylece günün saatine bağlı olası API gecikmesi tek bir koşula yığılmaz.
 - **Ortam & Süreklilik:** Her koşu sıfır Docker container (`evalcore-base:latest`), lokal `caffeinate -i tmux` + `--active-window`. Opus'un daha yüksek OAuth kullanım ağırlığı nedeniyle Claude worker'ında her koşu arası güvenli pacing aralığı uygulanır.
 - **Bütçe Kontrol Noktaları:** Her `40` ana koşuda bir otomatik bütünlük kontrolü (0 kayıp log, 0 `env-pin` sapması, `excluded_infra < %5`).
@@ -180,16 +186,16 @@ Sonuç verileri görüldükten sonra öznel hariç tutma **yasaktır**. Yalnızc
 
 Freeze sonrası yalnızca aşağıdaki ön-kayıtlı tablolar ve analizler birincil bulgu olarak sunulur (ek keşifsel gözlemler makalede açıkça *"Keşifsel (Exploratory)"* etiketiyle ayrılır):
 
-1. **Tablo 1 — Ana Performans Özeti (Blok 1 & 2 Frontier):** `claude-opus-5-5` ve `gpt-6.2` için `R0–R4` bazında ortalama Ürün Puanı (± SD / %95 bootstrap CI), `pass@1`, `pass^4`, `G1/G2/G3` geçme oranları ve `process_score`.
+1. **Tablo 1 — Ana Performans Özeti (Blok 1 & 2):** `claude-sonnet-5-5` ve `gpt-6.2-sol` için `R0–R4` bazında ortalama Ürün Puanı (± SD / %95 bootstrap CI), `pass@1`, `pass^4`, `G1/G2/G3` geçme oranları ve `process_score`.
 2. **Tablo 2 — Görev Rejimi × Yöntem Etkileşimi (`H2`, `H3`):**
    - `T1` (`SPEC_HEAVY`) vs `T2` (`PLAN_HEAVY`): `R1 (Plan)` vs `R2 (Spec)` farkı.
-   - Rejim A (Tek Oturum: `T1, T2`) vs Rejim B (2 Oturum Handoff: `T3, T4`): `Δ(R3 − R0)` karşılaştırması + Oturum 1→2 regresyon oranları.
+   - Rejim A (Tek Oturum: `T1, T2`) vs Rejim B (2 Oturum Handoff: `T4`; `T3` bu hafta kapsam dışı): `Δ(R3 − R0)` karşılaştırması + Oturum 1→2 regresyon oranları. Opus ve hibrit yalnız `T2/T4` hücrelerinde koştuğu için bu karşılaştırma hücre-bazlı raporlanır.
 3. **Tablo 3 — Mekanizma Katmanı & Uyum Gerçeği (`H4`, `H5`):**
    - `artifact_compliance`, `pre_code_order`, `schema_contamination` (`R0–R4`).
    - Rejim B'de `artifact_drift` oranı ve drift olan vs. olmayan koşuların Ürün Puanı farkı.
    - `R4` (Hook'suz TDD): `tdd_red_green_verified` vs `tdd_compliance_theater` oranları + gerçek TDD uygulanan vs. uygulanmayan alt-grup Ürün Puanı / `pass^4` farkı (Bölüm 02 `0/8` ve Bölüm 04 `T4` hook bulgusuyla yan yana kıyaslama).
 4. **Tablo 4 — Model mi, Süreç mi, Hibrit mi? (`H6` — Blok 3 Üçgeni):**
-   - `Sonnet R0` vs `Sonnet R3` vs **`R3_HYBRID (Opus Plan → Sonnet Kod)`** vs `Opus R0` vs `Opus R3`: Ürün Puanı, `pass^4`, toplam token, duvar saati (dk), tahmini maliyet (`$`) ve **Pareto verimlilik cephesi**.
+   - `Sonnet R0` vs `Sonnet R3` vs `Sol R0` vs `Sol R3` vs **`R3_HYBRID (Opus Plan → Sonnet Kod)`** vs `Opus R0` vs `Opus R3` (Opus/hibrit `T2/T4` hücreleriyle sınırlı): Ürün Puanı, `pass^4`, toplam token, duvar saati (dk), tahmini maliyet (`$`) ve **Pareto verimlilik cephesi**.
 5. **Tablo 5 — Verimlilik ve ROI Eşiği (`H7`):**
    - Her koşul için `ΔProduct Score / +10k token` ve `Δpass^4 / +dakika` — Rejim A'da *over-engineering* sınırı vs. Rejim B'de geri ödeme eşiği.
 6. **Ek Tablo — Şeffaflık & Hariç Tutma Dökümü:** Tüm `excluded_infra`, yeniden çalıştırma sayıları, `opus_code_leak` kayıtları ve Jev çift-geçiş hakem uyumu (`min_prob ≥ 0.80` kapsama oranı).

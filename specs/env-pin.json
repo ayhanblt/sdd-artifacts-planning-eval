@@ -9,8 +9,13 @@
   "models": {
     "claude_frontier": "claude-opus-5-5",
     "claude_workhorse": "claude-sonnet-5-5",
-    "codex_frontier": "gpt-6.2-astra"
+    "codex_frontier": "gpt-6.2-sol",
+    "claude_explore": "claude-haiku-5-5",
+    "codex_explore": "gpt-6-luna"
   },
+  "default_effort": "medium",
   "jev_version": "1.14.0",
-  "frozen_utc": "2026-12-08T14:35:00Z"
+  "pin_revision": "2026-12-12-plan-alignment",
+  "frozen": false,
+  "frozen_utc": null
 }
