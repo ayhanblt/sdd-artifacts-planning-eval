@@ -177,6 +177,25 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 
 ---
 
+### 4.4 Bilinen Sınırlamalar — Kanıt Geçerliliği (12 Aralık 2026)
+
+Bu iki madde **sonucu değil, kanıtın geçerlilik sınırını** anlatır. İkisi de bilinçli kabul edildi.
+
+1. **t4 Jev kalem metni görev kapsamının gerisinde.** `t4_upcasting_and_snapshot_compat` kalemi
+   “**v1 → v2** upcasting” diyor; görev (`prompt_p2.md §6`) ise **v1 → v2 → v3** ve
+   `SnapshotStore.load_snapshot` için **v1/v2/v3** uyumu istiyor. Rubrik metni, rubrik parmak
+   izini (ve dolayısıyla t4'ün 12 kalibrasyon koşusunun geçerliliğini) korumak için
+   **düzeltilmedi**. Sonuç: t4 Jev puanı bu ifade farkıyla üretildi; kalem v3 kısmını sormadığı
+   için t4 üzerindeki Jev duyarlılığı v2 düzeyiyle sınırlıdır. Deterministik gizli testler v3
+   yolunu ayrıca ölçer. Bu fark makalede açıkça yazılır.
+2. **Gizli deterministik testler mimari kablolamayı değil davranışı ölçer.** Altın çözümde
+   t2'de durum makinesi (`state.py`) ve t4'te snapshot katmanı (`snapshots.py`) yazılmış ama
+   kullanılmıyordu; deterministik testler bunu **geçirdi**. Boşluk ilk kez kör Jev ile yakalandı.
+   Bu, “testler geçti” ile “mimari iddia kablolandı” arasındaki farkın kanıtıdır ve makalede ayrı
+   bulgu olarak yazılacaktır. Kablolama sonrası bu iki modül gerçekten kullanılıyor (t2: 10 geçiş
+   kapısı; t4: `save_snapshot`/`load_snapshot`/`invalidate_since` çağrıları).
+
+
 ## 5. Freeze Öncesi Bağımsız Yanlılık Denetimi
 
 Claude ve OpenAI modelleri denek olduğu için, freeze öncesi görev metinleri, `.sdd/` şemaları ve Jev rubrikleri bağımsız bir denetçi/üçüncü sağlayıcı tarafından şu 5 maddede incelenir ve `specs/bias-audit-signoff.md` olarak kaydedilir:

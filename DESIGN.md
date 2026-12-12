@@ -166,6 +166,18 @@ Her koşuda özel `probes/sdd_probe.py` tarafından şu sinyaller çıkarılır:
 
 ---
 
+### 6.5 Bilinen Sınırlamalar (kanıt geçerliliği)
+
+Sonucu değil, kanıtın sınırını anlatan iki madde (ayrıntı: `PROTOCOL.md §4.4`):
+
+1. **t4 Jev kalemi metni görev kapsamının gerisinde:** kalem “v1 → v2” upcasting diyor, görev
+   “v1 → v2 → v3” ve v1/v2/v3 snapshot uyumu istiyor. Rubrik parmak izi (ve t4'ün 12 kalibrasyon
+   koşusunun geçerliliği) korunmak için metin düzeltilmedi; t4 Jev duyarlılığı v2 düzeyiyle
+   sınırlıdır.
+2. **Gizli deterministik testler mimari kablolamayı ölçmez, davranışı ölçer:** altın çözümde
+   t2 `state.py` ve t4 `snapshots.py` yazılmış ama kablolanmamışken testler geçiyordu; boşluk ilk
+   kez kör Jev ile yakalandı ve makalede ayrı bulgu olarak yazılacak.
+
 ## 7. Yeni Repo Klasör Mimarisi (`sdd-artifacts-planning-eval`)
 
 `agent-eval-core@514c384` değiştirilmeden, yeni repoda kurulacak iskelet:
