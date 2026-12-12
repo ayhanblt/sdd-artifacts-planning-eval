@@ -814,3 +814,19 @@ def test_packager_hash_covers_constants(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(experiment, "JEV_PACKAGE_SKIP_DIRS", reduced)
     assert packager_sha256() != baseline, "dışlama listesi hash'e girmiyor"
     assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
+
+
+def test_blind_state_truncates_oversized_package(tmp_path: Path) -> None:
+    """Negatif kontrol: bütçeyi aşan paket gerçekten kesiliyor mu (marker üretiyor mu)?
+
+    Bu test olmadan "kesme yok" iddiası, kesme mekanizmasının hâlâ çalıştığını kanıtlamaz.
+    """
+    deliv = tmp_path / "empty_deliverables"
+    deliv.mkdir()
+    prompt = "P" * 2_000
+
+    oversized = _format_blind_state(prompt, "X" * 40_000, deliv)
+    assert "[patch truncated" in oversized, "40k paket kesilmedi: negatif kontrol işlemiyor"
+
+    small = _format_blind_state(prompt, "Y" * 20_000, deliv)
+    assert "[patch truncated" not in small
