@@ -18,6 +18,7 @@ from evalcore.sandbox import stage_workspace
 from evalcore.schemas import MatrixRow, TokenUsage
 
 from injectors.sdd_protocol import build_phase_prompt
+from probes.capture_policy import wrap_host_only_command
 from runners.multi_phase import (
     _write_sdd_timeline_from_turns,
     archive_sdd_dir,
@@ -416,7 +417,7 @@ class HybridHandoffRunner:
             inj = build_injector(row.condition_spec).inject(
                 ws, ctrl, InjectionContext(root=root, row=row, condition_spec=row.condition_spec, provider=row.provider)
             )
-            return _execute_hybrid(step_runner, ws, inj, None, None, None)
+            return _execute_hybrid(wrap_host_only_command(step_runner), ws, inj, None, None, None)
 
         with stage_workspace(root, row, attempt_dir) as staged:
             res = _execute_hybrid(

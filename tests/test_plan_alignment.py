@@ -61,6 +61,7 @@ from experiment import (
     write_extra_hashes,
     write_harness_support_report,
 )
+from probes.capture_policy import wrap_host_only_command
 from probes.jev_package import JEV_PACKAGE_MAX_CHARS, JEV_PACKAGE_SKIP_DIRS
 
 ACTIVE_FILES = (
@@ -1255,3 +1256,30 @@ def test_archived_runs_package_has_no_omitted_files() -> None:
 
     assert offenders == [], f"atlanan dosyalar: {offenders}"
     assert worst_state < 80_000, f"en büyük state çok büyük: {worst_state}"
+
+
+def test_command_json_is_host_only_during_container_run(tmp_path: Path) -> None:
+    """Adım sırasında command.json container'ın göremeyeceği host yolunda; sonra capture'a yazılır."""
+    attempt = tmp_path / "attempt"
+    capture = attempt / "capture"
+    capture.mkdir(parents=True)
+    seen: dict[str, object] = {}
+
+    def fake_step_runner(spec, cap):
+        target = Path(cap) / "command.json"
+        seen["is_symlink"] = target.is_symlink()
+        seen["resolved"] = target.resolve()
+        # evalcore symlink üzerinden yazar (host-only dosyaya gider)
+        target.write_text('{"model": "claude-opus-5-5", "effort": "medium"}', encoding="utf-8")
+        return "done"
+
+    wrapped = wrap_host_only_command(fake_step_runner)
+    assert wrapped(None, capture) == "done"
+
+    assert seen["is_symlink"] is True, "adım sırasında command.json düz dosya olmamalı"
+    assert not Path(seen["resolved"]).is_relative_to(capture), "hedef capture (container mount) içinde"
+    assert (attempt / "host-only" / "command.json").is_file()
+
+    final = capture / "command.json"
+    assert final.is_file() and not final.is_symlink()
+    assert json.loads(final.read_text(encoding="utf-8"))["model"] == "claude-opus-5-5"

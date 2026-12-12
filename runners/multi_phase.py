@@ -21,6 +21,7 @@ from evalcore.sandbox import stage_workspace
 from evalcore.schemas import MatrixRow
 
 from injectors.sdd_protocol import build_phase_prompt
+from probes.capture_policy import wrap_host_only_command
 from probes.sdd_probe import build_sdd_timeline, write_sdd_timeline
 
 
@@ -121,7 +122,7 @@ def run_regime_a_with_sdd_archive(root: Path, row: MatrixRow, attempt_dir: Path)
     (capture_dir / "prompt.txt").write_text(rendered_prompt, encoding="utf-8")
 
     with stage_workspace(root, row, attempt_dir) as staged:
-        step_out = _staged_runner(staged)(
+        step_out = wrap_host_only_command(_staged_runner(staged))(
             TurnSpec(
                 index=1,
                 role="agent",
@@ -189,6 +190,8 @@ class MultiPhaseRunner:
         (capture_dir / "prompt.txt").write_text(
             f"{p1_prompt}\n---\n{p2_prompt}", encoding="utf-8"
         )
+
+        runner_guarded = wrap_host_only_command(step_runner)
 
         def _execute_phases(
             runner: StepRunnerFn,
@@ -312,7 +315,7 @@ class MultiPhaseRunner:
             inj = build_injector(row.condition_spec).inject(
                 ws, ctrl, InjectionContext(root=root, row=row, condition_spec=row.condition_spec, provider=row.provider)
             )
-            return _execute_phases(step_runner, ws, inj, None, None, None)
+            return _execute_phases(runner_guarded, ws, inj, None, None, None)
 
         with stage_workspace(root, row, attempt_dir) as staged:
             res = _execute_phases(
