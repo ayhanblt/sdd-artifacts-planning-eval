@@ -10,7 +10,10 @@ from __future__ import annotations
 import difflib
 from pathlib import Path
 
-JEV_PACKAGE_MAX_CHARS = 34_000
+# Paket bütçesi. evalcore'un 76k state / 36k patch sınırı ARTIK UYGULANMIYOR (kendi
+# composer'ımız var); gerçek sınır Jev API token limiti. 32 arşiv koşusunun en büyüğü
+# 71.957 karakter (çöp hariç tüm dosyalar) olduğu için 76k seçildi: hiçbir dosya atlanmıyor.
+JEV_PACKAGE_MAX_CHARS = 76_000
 
 # Pakete girmeyecek dizinler: önbellek, sanal ortam, VCS ve körlük açısından yasak yollar.
 JEV_PACKAGE_SKIP_DIRS = frozenset(
@@ -56,8 +59,8 @@ def _line_counts(old: str, new: str) -> tuple[int, int]:
     return adds, dels
 
 
-def build_jev_package(starter: Path, workspace: Path) -> str:
-    """Değişiklik özeti + tam dosya içerikleri (çöp/körlük yolu hariç, kesme yok)."""
+def build_jev_package_detailed(starter: Path, workspace: Path) -> tuple[str, dict]:
+    """Paketi ve denetim bilgisini döndürür: chars, included, omitted (bütçe nedeniyle)."""
     entries: list[tuple[Path, str, int, int]] = []
     for path in sorted(workspace.rglob("*")):
         if not path.is_file():
@@ -74,8 +77,37 @@ def build_jev_package(starter: Path, workspace: Path) -> str:
         adds, dels = _line_counts(old, text)
         entries.append((rel, text, adds, dels))
 
-    # Testler en sona: kaynak modüller rubric kalemlerine daha yakın.
-    entries.sort(key=lambda item: (item[0].parts[0] == "tests", str(item[0])))
+    # Öncelik: rubrik kalemlerinde adı geçen kaynak modüller -> diğer kaynak -> kök dosyalar ->
+    # testler. Bütçe yetersiz kalırsa önce testler düşer (görünür biçimde raporlanır).
+    rubric_modules = {
+        "dag.py",
+        "state.py",
+        "scheduler.py",
+        "store.py",
+        "executor.py",
+        "events.py",
+        "snapshots.py",
+        "engine.py",
+        "models.py",
+        "accounts.py",
+        "invoice.py",
+        "currency.py",
+        "discounts.py",
+        "tax.py",
+        "ledger.py",
+    }
+
+    def _rank(rel: Path) -> tuple[int, int, str]:
+        top = rel.parts[0]
+        if top == "tests":
+            return (3, 0, str(rel))
+        if rel.name in rubric_modules:
+            return (0, 0, str(rel))
+        if top == "src":
+            return (1, 0, str(rel))
+        return (2, 0, str(rel))
+
+    entries.sort(key=lambda item: _rank(item[0]))
 
     summary = ["=== CHANGE SUMMARY ==="]
     summary.extend(f"{rel}: +{adds}/-{dels}" for rel, _, adds, dels in entries)
@@ -92,4 +124,16 @@ def build_jev_package(starter: Path, workspace: Path) -> str:
     if omitted:
         parts.append("\n=== NOT INCLUDED (package budget) ===")
         parts.extend(omitted)
-    return "\n".join(parts)
+    text = "\n".join(parts)
+    return text, {
+        "chars": len(text),
+        "included": [str(rel) for rel, _, _, _ in entries if str(rel) not in omitted],
+        "omitted": omitted,
+        "budget": JEV_PACKAGE_MAX_CHARS,
+    }
+
+
+def build_jev_package(starter: Path, workspace: Path) -> str:
+    """Değişiklik özeti + tam dosya içerikleri (çöp/körlük yolu hariç, kesme yok)."""
+    text, _info = build_jev_package_detailed(starter, workspace)
+    return text

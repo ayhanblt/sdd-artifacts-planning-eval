@@ -52,6 +52,7 @@ from probes.blinding_filter import (
     compose_blind_state,
     judge_state_packaged,
     package_blind_state,
+    package_blind_state_detailed,
 )
 from probes.jev_package import build_jev_package
 from probes.sdd_probe import SddProbeAnalyzer
@@ -665,7 +666,18 @@ def judge_blinded_with_fresh_cache(
         dry_run=dry_run,
     )
     passes: list[dict[str, Any]] = []
+    api_truncated = False
     for pass_no in JEV_PASSES:
+        request = cache_dir / f"{blind_code}.pass{pass_no}.request.json"
+        if request.is_file():
+            try:
+                sent_state = json.loads(request.read_text(encoding="utf-8")).get("state")
+            except (OSError, ValueError):
+                sent_state = None
+            if isinstance(sent_state, str) and hashlib.sha256(
+                sent_state.encode("utf-8")
+            ).hexdigest() != state_sha:
+                api_truncated = True
         response = cache_dir / f"{blind_code}.pass{pass_no}.response.json"
         passes.append(
             {
@@ -685,6 +697,7 @@ def judge_blinded_with_fresh_cache(
     info = {
         "package_sha256": state_sha,
         "package_chars": len(state),
+        "api_state_truncated": api_truncated,
         "cache_removed": prep["removed"],
         "passes": passes,
         "dry_run": dry_run,
@@ -1498,15 +1511,17 @@ def rejudge_study(
                     old_score = None
 
         judge_path = rdir / "judge.json"
+        state, pack_info = package_blind_state_detailed(root, task_id, rdir)
         if dry_run:
-            state = package_blind_state(root, task_id, rdir)
             rejudged.append(
                 {
                     "run_id": rid,
                     "task_id": task_id,
                     "model": manifest.row.model,
                     "old_product_score": old_score,
-                    "package_chars": len(state),
+                    "package_chars": pack_info["chars"],
+                    "state_chars": pack_info["state_chars"],
+                    "omitted_files": pack_info["omitted"],
                     "cache_removed": [],
                     "dry_run": True,
                 }
@@ -1514,10 +1529,11 @@ def rejudge_study(
             continue
 
         if judge_path.is_file():
-            shutil.copy2(judge_path, rdir / "judge.prev.json")
+            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+            shutil.copy2(judge_path, rdir / f"judge.prev.{stamp}.json")
 
         _result, info = judge_blinded_with_fresh_cache(
-            root, sdir, rid, task_id, mapping[rid], purge=purge_jev_cache
+            root, sdir, rid, task_id, mapping[rid], purge=purge_jev_cache, state_text=state
         )
         rejudged.append(
             {
@@ -1525,7 +1541,10 @@ def rejudge_study(
                 "task_id": task_id,
                 "model": manifest.row.model,
                 "old_product_score": old_score,
-                "package_chars": info["package_chars"],
+                "package_chars": info.get("package_chars", pack_info["chars"]),
+                "state_chars": pack_info["state_chars"],
+                "omitted_files": pack_info["omitted"],
+                "api_state_truncated": info.get("api_state_truncated", False),
                 "cache_removed": info["cache_removed"],
             }
         )
@@ -1540,6 +1559,7 @@ def rejudge_study(
             "freeze_note": freeze_note,
             "purge_jev_cache": purge_jev_cache,
             "runs": rejudged,
+            "omitted_file_runs": sum(1 for row in rejudged if row.get("omitted_files")),
             "all_gates_passed": None,
             "report_path": None,
         }
@@ -1553,6 +1573,8 @@ def rejudge_study(
         row["delta"] = None if (old is None or new is None) else round(new - old, 3)
 
     report = write_calibration_report(root, study_id)
+    api_truncations = sum(1 for row in rejudged if row.get("api_state_truncated"))
+    omitted_runs = sum(1 for row in rejudged if row.get("omitted_files"))
     return {
         "study_id": study_id,
         "rejudged_count": len(rejudged),
@@ -1562,6 +1584,8 @@ def rejudge_study(
         "dry_run": False,
         "purge_jev_cache": purge_jev_cache,
         "runs": rejudged,
+        "omitted_file_runs": omitted_runs,
+        "api_state_truncated_runs": api_truncations,
         "all_gates_passed": report["all_gates_passed"],
         "matrix_complete": report["scope"]["matrix_complete"],
         "cells_passed": sum(1 for c in report["cells"] if c["cell_passed"]),
@@ -1735,9 +1759,16 @@ def main(argv: list[str] | None = None) -> int:
         if summary.get("dry_run"):
             print(
                 f"[REJUDGE DRY-RUN] {summary['rejudged_count']} koşu listelendi, "
-                f"{summary['skipped_count']} atlandı (hiçbir yargılama/çağrı yapılmadı)"
+                f"{summary['skipped_count']} atlandı, atlanan dosya olan koşu: "
+                f"{summary['omitted_file_runs']} (hiçbir yargılama/çağrı yapılmadı)"
             )
             return 0
+        if summary.get("omitted_file_runs") or summary.get("api_state_truncated_runs"):
+            print(
+                f"[REJUDGE UYARI] atlanan dosya olan koşu: {summary['omitted_file_runs']} | "
+                f"API'de state kesilmiş koşu: {summary['api_state_truncated_runs']}",
+                file=sys.stderr,
+            )
         print(
             f"[REJUDGE] {summary['rejudged_count']} koşu yeniden yargılandı, "
             f"{summary['skipped_count']} atlandı | hücre {summary['cells_passed']}/"

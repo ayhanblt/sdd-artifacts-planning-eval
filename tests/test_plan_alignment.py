@@ -52,6 +52,7 @@ from experiment import (
     load_golden_jev_evidence,
     load_study_spec,
     package_blind_state,
+    package_blind_state_detailed,
     packager_sha256,
     rejudge_study,
     rubric_fingerprint,
@@ -1151,7 +1152,9 @@ def test_rejudge_archives_previous_judge_and_keeps_grade(tmp_path: Path, monkeyp
     assert summary["all_gates_passed"] is True
     assert report_calls == ["calibration-v1"]
 
-    assert (run / "judge.prev.json").read_bytes() == judge_before, "eski judge arşivlenmedi"
+    archived = sorted(run.glob("judge.prev.*.json"))
+    assert len(archived) == 1, "eski judge zaman damgalı arşivlenmedi"
+    assert archived[0].read_bytes() == judge_before
     assert (run / "judge.json").read_text(encoding="utf-8") == '{"judge": "yeni"}'
     assert (run / "grade.json").read_bytes() == grade_before, "grade.json değişmemeli"
     assert (run / "trace.json").read_bytes() == trace_before, "trace.json değişmemeli"
@@ -1169,6 +1172,8 @@ def test_rejudge_task_filter_and_purge(tmp_path: Path, monkeypatch) -> None:
     cache = study / "blind" / "jev_raw"
     cache.mkdir(parents=True, exist_ok=True)
     (cache / "CODE.pass1.response.json").write_text("{}", encoding="utf-8")
+    (cache / "CODE.pass1.request.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("experiment.ensure_blind_mapping", lambda *a, **k: {"R1": "CODE"})
 
     def fake_judge_state(root_, study_dir, run_id, task_id, blind_code, **kwargs):
         return (
@@ -1203,6 +1208,8 @@ def test_rejudge_task_filter_and_purge(tmp_path: Path, monkeypatch) -> None:
         root, "calibration-v1", tasks={"t1_spec_heavy"}, purge_jev_cache=True, allow_stale_freeze=True
     )
     assert summary["rejudged_count"] == 1
+    assert summary["runs"][0]["cache_removed"], "purge hiçbir dosya silmedi"
+    assert not (cache / "CODE.pass1.response.json").exists(), "purge cache dosyasını silmedi"
 
 
 def test_rejudge_requires_explicit_stale_freeze(tmp_path: Path) -> None:
@@ -1234,4 +1241,29 @@ def test_rejudge_dry_run_writes_nothing(tmp_path: Path, monkeypatch) -> None:
     assert summary["runs"][0]["package_chars"] > 0
     assert called == [], "dry-run hiçbir adımı çalıştırmamalı"
     assert (run / "judge.json").read_bytes() == judge_before
-    assert not (run / "judge.prev.json").exists()
+    assert not list(run.glob("judge.prev.*.json"))
+
+
+def test_archived_runs_package_has_no_omitted_files() -> None:
+    """32 arşiv koşusunun HİÇBİRİNDE bütçe nedeniyle dosya atlanmamalı."""
+    study = REPO_ROOT / "artifacts" / "calibration-v1" / "runs"
+    if not study.is_dir():
+        pytest.skip("arşiv yok")
+    run_ids = sorted(p.name for p in study.iterdir() if (p / "manifest.json").is_file())
+    if not run_ids:
+        pytest.skip("koşu yok")
+
+    worst_state = 0
+    offenders: list[tuple[str, list[str]]] = []
+    for rid in run_ids:
+        manifest = json.loads((study / rid / "manifest.json").read_text(encoding="utf-8"))
+        state, info = package_blind_state_detailed(REPO_ROOT, manifest["row"]["task_id"], study / rid)
+        worst_state = max(worst_state, info["state_chars"])
+        if info["omitted"]:
+            offenders.append((rid, info["omitted"]))
+        assert "[patch truncated" not in state
+        assert "[deliverable truncated" not in state
+        assert "[state truncated" not in state
+
+    assert offenders == [], f"atlanan dosyalar: {offenders}"
+    assert worst_state < 80_000, f"en büyük state çok büyük: {worst_state}"

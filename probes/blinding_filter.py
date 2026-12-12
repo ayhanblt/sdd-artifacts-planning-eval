@@ -16,7 +16,7 @@ from evalcore.judge import (
 )
 from evalcore.schemas import JudgeItemResult, JudgeResult
 
-from probes.jev_package import build_jev_package
+from probes.jev_package import build_jev_package_detailed
 
 SDD_FORBIDDEN_NAMES = frozenset({"SPEC.md", "PLAN.md", "TASKS.md"})
 SDD_FORBIDDEN_RE = re.compile(
@@ -235,14 +235,24 @@ def compose_blind_state(root: Path, task_id: str, package: str) -> str:
     return state_text
 
 
-def package_blind_state(root: Path, task_id: str, run_dir: Path) -> str:
-    """Arşivlenmiş çalışma alanından kesmesiz kör state kurar (gerçek koşu yolu)."""
+def package_blind_state_detailed(
+    root: Path, task_id: str, run_dir: Path
+) -> tuple[str, dict]:
+    """Kör state + paket denetimi (chars, included, omitted) — gerçek koşu yolu."""
     workspace = run_dir / "workspace_final"
     if not workspace.is_dir():
         workspace = run_dir / "deliverables"
     starter = root / "tasks" / task_id / "starter"
-    package = build_jev_package(starter, workspace)
-    return compose_blind_state(root, task_id, package)
+    package, info = build_jev_package_detailed(starter, workspace)
+    state = compose_blind_state(root, task_id, package)
+    info["state_chars"] = len(state)
+    return state, info
+
+
+def package_blind_state(root: Path, task_id: str, run_dir: Path) -> str:
+    """Arşivlenmiş çalışma alanından kesmesiz kör state kurar (gerçek koşu yolu)."""
+    state, _info = package_blind_state_detailed(root, task_id, run_dir)
+    return state
 
 
 def _merge_visual_items(
