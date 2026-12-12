@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from evalcore.config import build_matrix
 from evalcore.schemas import GateResults, ScoreCard
 
 from experiment import (
@@ -355,3 +356,10 @@ def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
         run["checks"]["blinding_zero_leak"] = True
     (tmp_path / "specs" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
     assert collect_gate_e_evidence(tmp_path)["passed"] is True
+
+
+def test_every_study_builds_a_valid_matrix() -> None:
+    """`evalcore validate` ile aynı kapı: her study gerçekten kurulabilmeli (explore-v1 dâhil)."""
+    expected = {"smoke-v1": 10, "calibration-v1": 32, "explore-v1": 8, "main-v1": 112}
+    for study_id, runs in expected.items():
+        assert len(build_matrix(REPO_ROOT, study_id)) == runs, study_id

@@ -110,9 +110,10 @@ studies:
   explore-v1:
     title: "Bölüm 05 — Exploratory Floor Probes (Haiku & Luna, 8 runs, k=1)"
     seed: 20260504
-    phase: exploratory
+    # `phase` harness enum'udur ('calibration' | 'main'); keşifsel rol not alanındadır.
+    phase: calibration
     effort: medium
-    note: "Ana matrise karışmaz; yalnız keşifsel alt taban göstergesi."
+    note: "Keşifsel (exploratory): ana matrise ve kalibrasyon kapılarına karışmaz; yalnız alt taban göstergesi."
     blocks:
       - id: explore-haiku
         tasks: [t1_spec_heavy, t4_handoff_ledger]
