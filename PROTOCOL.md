@@ -194,6 +194,11 @@ Bu iki madde **sonucu değil, kanıtın geçerlilik sınırını** anlatır. İk
    Bu, “testler geçti” ile “mimari iddia kablolandı” arasındaki farkın kanıtıdır ve makalede ayrı
    bulgu olarak yazılacaktır. Kablolama sonrası bu iki modül gerçekten kullanılıyor (t2: 10 geçiş
    kapısı; t4: `save_snapshot`/`load_snapshot`/`invalidate_since` çağrıları).
+3. **Jev agregasyonu ile geçişler çelişebilir.** Toplanmış `value` ile iki bağımsız geçişin
+   `choice` değerleri ayrışabilir: t3 kanıtında kalem `value="partial"` iken iki geçiş de `pass`
+   idi. Kriter hem `value` hem iki geçişi istediği için böyle bir kalem **reddedilir**. T3 bu hafta
+   bilgi amaçlı (`out_of_scope`) olduğu için sonuç etkilenmez; mekanizma bilinçli ve muhafazakâr
+   bir tercihtir, ayrışma makalede not edilir.
 
 
 ## 5. Freeze Öncesi Bağımsız Yanlılık Denetimi

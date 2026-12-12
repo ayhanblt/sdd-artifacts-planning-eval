@@ -7,13 +7,18 @@ cat <<'EOF' > src/ledger/snapshots.py
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 3
 DEFAULT_CURRENCY = "USD"
+
+
+def as_utc(value: datetime) -> datetime:
+    """Naive datetime'ı UTC kabul eder; karşılaştırmalar tz-güvenli olsun."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class SnapshotStore:
@@ -88,7 +93,7 @@ class SnapshotStore:
             stamp = meta.get("effective_at")
             if not stamp:
                 continue
-            if datetime.fromisoformat(str(stamp)) >= effective_at:
+            if as_utc(datetime.fromisoformat(str(stamp))) >= as_utc(effective_at):
                 snap.unlink()
                 removed.append(snap)
         return removed
@@ -205,7 +210,7 @@ from ledger.models import (
     ReversalOfReversalError,
     UnbalancedTransactionError,
 )
-from ledger.snapshots import SnapshotStore
+from ledger.snapshots import SnapshotStore, as_utc
 from ledger.store import EventStore
 
 
@@ -246,6 +251,31 @@ class LedgerEngine:
         self._seq = 0
         self._cached_snapshot: tuple[datetime, dict[str, Decimal]] | None = None
         self._closed_through: datetime | None = None
+
+    @classmethod
+    def from_jsonl(
+        cls,
+        path: Path,
+        accounts: list[Account] | None = None,
+        snapshot_dir: Path | None = None,
+    ) -> "LedgerEngine":
+        """JSONL defterini açar; snapshot dizini varsayılan olarak `path.parent/"snapshots"`.
+
+        Uygulama girişi budur: normal kullanımda snapshot geçersizleştirme (late-arriving
+        event) kendiliğinden devreye girer, çağıranın ayrıca dizin vermesi gerekmez.
+        """
+        store = EventStore()
+        for event in store.load_jsonl(Path(path)):
+            store.append(event)
+        engine = cls(
+            accounts=accounts,
+            store=store,
+            snapshot_dir=Path(snapshot_dir)
+            if snapshot_dir is not None
+            else Path(path).parent / "snapshots",
+        )
+        engine._seq = max((e.sequence_id for e in store.events), default=0)
+        return engine
 
     def freeze_account(self, account_id: str) -> None:
         self.accounts.set_frozen(account_id, True)
@@ -336,7 +366,7 @@ class LedgerEngine:
         snap = self.snapshots.load_snapshot(path)
         stamp = snap.get("effective_at")
         if verify and stamp:
-            eff = datetime.fromisoformat(str(stamp))
+            eff = as_utc(datetime.fromisoformat(str(stamp)))
             replay = self.replay_balances_by_currency(as_of=eff)
             for aid, cur_map in (snap.get("balances_by_currency") or {}).items():
                 for cur, val in cur_map.items():
@@ -541,9 +571,12 @@ class LedgerEngine:
 EOF
 
 cat <<'EOF' > tests/test_golden_p2.py
-from datetime import UTC, datetime
+import json
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
 from ledger import Account, LedgerEngine, Posting
+from ledger.snapshots import SnapshotStore
 
 
 def test_golden_ledger_p2():
@@ -553,4 +586,46 @@ def test_golden_ledger_p2():
     eng.reverse_event("e1", "mistake", effective_at=t0)
     assert eng.replay_balances()["cash"] == Decimal("0")
     assert eng.verify_hash_chain() is True
+
+
+def test_snapshot_invalidated_via_jsonl_entry(tmp_path):
+    """Uygulama girişi (from_jsonl) snapshot dizinini kendisi kurar ve geçersizleştirme çalışır."""
+    path = tmp_path / "ledger.jsonl"
+    t0 = datetime(2026, 3, 1, 9, 0, tzinfo=UTC)
+    event = {
+        "event_id": "e1",
+        "sequence_id": 1,
+        "effective_at": t0.isoformat(),
+        "postings": [
+            {"account_id": "cash", "side": "debit", "amount": "10", "currency": "USD"},
+            {"account_id": "rev", "side": "credit", "amount": "10", "currency": "USD"},
+        ],
+    }
+    path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+
+    eng = LedgerEngine.from_jsonl(
+        path, accounts=[Account("cash", "asset"), Account("rev", "revenue")]
+    )
+    assert eng.snapshot_dir == tmp_path / "snapshots"
+
+    eng.snapshot_now(effective_at=t0)
+    assert sorted((tmp_path / "snapshots").glob("*.json")), "snapshot yazılmadı"
+
+    late = t0 - timedelta(hours=1)  # geriye dönük olay: mevcut snapshot geçersizleşmeli
+    eng.record_transaction(
+        "e0",
+        [Posting("cash", "debit", Decimal("1")), Posting("rev", "credit", Decimal("1"))],
+        effective_at=late,
+    )
+    assert not sorted((tmp_path / "snapshots").glob("*.json")), "geçersiz snapshot silinmedi"
+
+
+def test_invalidate_since_mixed_tz(tmp_path):
+    """Naive/aware karışımı TypeError vermemeli; naive UTC kabul edilir."""
+    store = SnapshotStore()
+    aware = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
+    store.save_snapshot(tmp_path / "s1.json", 1, {"cash": Decimal("5")}, effective_at=aware)
+
+    removed = store.invalidate_since(tmp_path, datetime(2026, 3, 1, 11, 0))  # naive
+    assert len(removed) == 1
 EOF
