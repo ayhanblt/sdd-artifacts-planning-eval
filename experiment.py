@@ -229,6 +229,7 @@ def _execute_and_evaluate_study(
     auto_wait: bool = False,
     retry_infra_errors: bool = False,
     dry_run_judge: bool = False,
+    purge_jev_cache: bool = False,
 ) -> list[ScoreCard]:
     load_or_verify_freeze(root, study_id)
     verify_extra_hashes(root, study_id)
@@ -289,13 +290,14 @@ def _execute_and_evaluate_study(
             if (rdir / "judge.json").is_file():
                 continue
             manifest = RunManifest.model_validate_json((rdir / "manifest.json").read_text(encoding="utf-8"))
-            judge_run_blinded(
+            judge_blinded_with_fresh_cache(
                 root,
                 sdir,
                 rid,
                 manifest.row.task_id,
                 mapping[rid],
                 dry_run=dry_run_judge,
+                purge=purge_jev_cache,
             )
 
     return score_study(root, study_id)
@@ -662,8 +664,119 @@ def load_golden_jev_evidence(root: Path, task_id: str) -> dict[str, Any]:
     return {"status": "ok", "jev": jev, "reason": "görev ve rubrik sürümü güncel"}
 
 
+JEV_PASSES = (1, 2)
+
+
+def blind_state_sha256(root: Path, task_id: str, run_dir: Path) -> str:
+    """Hakeme gidecek kör state'in içerik parmak izi (paketleme değişimini yakalar)."""
+    state_text, _ = build_clean_blind_state(root, task_id, run_dir)
+    return hashlib.sha256(state_text.encode("utf-8")).hexdigest()
+
+
+def jev_cache_dir(study_path: Path) -> Path:
+    return study_path / "blind" / "jev_raw"
+
+
+def prepare_jev_cache(
+    cache_dir: Path, prefix: str, expected_state_sha: str, *, purge: bool = False
+) -> dict[str, Any]:
+    """Önbelleği tazele: paket değişmişse veya cevap istekten eskiyse cevabı geçersiz say.
+
+    evalcore yanıtları `blind_code` anahtarıyla yeniden kullanır (`judge.py:345-349`); paket
+    değişse bile aynı anahtar döndüğü için eski cevap sessizce dönebiliyordu.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    removed: list[str] = []
+    for pass_no in JEV_PASSES:
+        request = cache_dir / f"{prefix}.pass{pass_no}.request.json"
+        response = cache_dir / f"{prefix}.pass{pass_no}.response.json"
+        if purge:
+            for path in (request, response):
+                if path.is_file():
+                    path.unlink()
+                    removed.append(path.name)
+            continue
+        if not response.is_file():
+            continue
+        stale = not request.is_file()
+        if not stale:
+            try:
+                cached_state = json.loads(request.read_text(encoding="utf-8")).get("state")
+            except (OSError, ValueError):
+                cached_state = None
+            stale = (
+                not isinstance(cached_state, str)
+                or hashlib.sha256(str(cached_state).encode("utf-8")).hexdigest()
+                != expected_state_sha
+                or response.stat().st_mtime < request.stat().st_mtime
+            )
+        if stale:
+            response.unlink()
+            removed.append(response.name)
+    return {
+        "removed": removed,
+        "expected_state_sha256": expected_state_sha,
+        "purge": purge,
+    }
+
+
+def judge_blinded_with_fresh_cache(
+    root: Path,
+    study_path: Path,
+    run_id: str,
+    task_id: str,
+    blind_code: str,
+    *,
+    dry_run: bool = False,
+    purge: bool = False,
+) -> tuple[JudgeResult, dict[str, Any]]:
+    """`judge_run_blinded` sarmalayıcısı: eski cevap dönmesini engeller, iz kaydeder."""
+    cache_dir = jev_cache_dir(study_path)
+    run_dir = study_path / "runs" / run_id
+    state_sha = blind_state_sha256(root, task_id, run_dir)
+    existed_before = {
+        pass_no: (cache_dir / f"{blind_code}.pass{pass_no}.response.json").is_file()
+        for pass_no in JEV_PASSES
+    }
+    prep = prepare_jev_cache(cache_dir, blind_code, state_sha, purge=purge)
+    result = judge_run_blinded(
+        root, study_path, run_id, task_id, blind_code, dry_run=dry_run
+    )
+    passes: list[dict[str, Any]] = []
+    for pass_no in JEV_PASSES:
+        response = cache_dir / f"{blind_code}.pass{pass_no}.response.json"
+        passes.append(
+            {
+                "pass": pass_no,
+                "response_generated_utc": (
+                    datetime.fromtimestamp(response.stat().st_mtime, UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                    if response.is_file()
+                    else None
+                ),
+                "reused_from_cache": bool(
+                    existed_before[pass_no] and response.name not in prep["removed"]
+                ),
+            }
+        )
+    info = {
+        "package_sha256": state_sha,
+        "cache_removed": prep["removed"],
+        "passes": passes,
+        "dry_run": dry_run,
+    }
+    return result, info
+
+
 def run_golden_jev(
-    root: Path, task_id: str, starter: Path, workspace: Path, *, dry_run: bool = False
+    root: Path,
+    task_id: str,
+    starter: Path,
+    workspace: Path,
+    *,
+    dry_run: bool = False,
+    purge_cache: bool = False,
 ) -> JudgeResult:
     """Altın çözüm için GERÇEK kör Jev yolunu çalıştırır — model/API çağrısı YAPAR.
 
@@ -683,13 +796,14 @@ def run_golden_jev(
     package = build_jev_package(starter, workspace)
     (run_dir / "capture" / "workspace.patch").write_text(package, encoding="utf-8")
 
-    jev = judge_run_blinded(
+    jev, cache_info = judge_blinded_with_fresh_cache(
         root,
         synth_study,
         run_id=task_id,
         task_id=task_id,
         blind_code=f"golden-{task_id}",
         dry_run=dry_run,
+        purge=purge_cache,
     )
     if dry_run:
         return jev
@@ -698,6 +812,9 @@ def run_golden_jev(
         "package_schema_version": GOLDEN_JEV_PACKAGE_VERSION,
         "packager_sha256": packager_sha256(),
         "package_chars": len(package),
+        "package_sha256": cache_info["package_sha256"],
+        "jev_passes": cache_info["passes"],
+        "jev_cache_removed": cache_info["cache_removed"],
         "package_included_files": package.count("=== FILE: "),
         "task_id": task_id,
         "task_fingerprint": task_fingerprint(root / "tasks" / task_id),
@@ -749,7 +866,12 @@ def gate_d_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def validate_golden_solutions(
-    root: Path = REPO_ROOT, *, with_jev: bool = False, dry_run_judge: bool = False
+    root: Path = REPO_ROOT,
+    *,
+    with_jev: bool = False,
+    dry_run_judge: bool = False,
+    purge_jev_cache: bool = False,
+    force_rejudge: bool = False,
 ) -> dict[str, Any]:
     """Gate D — altın çözüm: deterministik testler + **gerçek kör Jev 10/10**.
 
@@ -871,13 +993,20 @@ def validate_golden_solutions(
             )
             evidence = load_golden_jev_evidence(root, tid)
             evidence_source = "reused" if evidence["status"] == "ok" else "not_regenerated"
-            if evidence["status"] != "ok" and with_jev:
-                run_golden_jev(root, tid, starter, ws, dry_run=dry_run_judge)
+            if (evidence["status"] != "ok" or force_rejudge) and with_jev:
+                run_golden_jev(
+                    root,
+                    tid,
+                    starter,
+                    ws,
+                    dry_run=dry_run_judge,
+                    purge_cache=purge_jev_cache,
+                )
                 if dry_run_judge:
                     evidence_source = "dry_run"
                 else:
                     evidence = load_golden_jev_evidence(root, tid)
-                    evidence_source = "regenerated"
+                    evidence_source = "regenerated" if not force_rejudge else "regenerated_forced"
 
             jev = evidence.get("jev")
             jev_ok = False
@@ -924,7 +1053,8 @@ def validate_golden_solutions(
     gate_results = [r for r in results if r.get("counts_toward_gate", True)]
     sources = [str(r.get("jev_evidence_source", "unknown")) for r in results]
     evidence_summary = {
-        key: sources.count(key) for key in ("reused", "regenerated", "dry_run", "not_regenerated")
+        key: sources.count(key)
+        for key in ("reused", "regenerated", "regenerated_forced", "dry_run", "not_regenerated")
     }
 
     gate_items_summary: list[dict[str, Any]] = []
@@ -1390,6 +1520,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Run the real blind Jev path (paid/model calls) and store artifacts/reports/golden-jev evidence",
     )
     p_golden.add_argument(
+        "--force-rejudge",
+        action="store_true",
+        help="Ignore existing golden evidence and re-run judging (use with --with-jev)",
+    )
+    p_golden.add_argument(
+        "--purge-jev-cache",
+        action="store_true",
+        help="Purge cached Jev pass responses for the golden evidence (default: off)",
+    )
+    p_golden.add_argument(
         "--dry-run-judge",
         action="store_true",
         help="Build the Jev package without any API call (packaging check; no evidence written)",
@@ -1411,6 +1551,11 @@ def main(argv: list[str] | None = None) -> int:
         pc.add_argument("--auto-wait", action="store_true")
         pc.add_argument("--retry-infra-errors", action="store_true")
         pc.add_argument("--dry-run-judge", action="store_true")
+        pc.add_argument(
+            "--purge-jev-cache",
+            action="store_true",
+            help="Delete cached Jev pass responses for this study (default: off)",
+        )
 
     p_ana = sub.add_parser("analyze", help="Generate PROTOCOL.md §8 analysis tables")
     p_ana.add_argument("--study", default="main-v1")
@@ -1432,6 +1577,8 @@ def main(argv: list[str] | None = None) -> int:
             REPO_ROOT,
             with_jev=bool(args.with_jev),
             dry_run_judge=bool(getattr(args, "dry_run_judge", False)),
+            purge_jev_cache=bool(getattr(args, "purge_jev_cache", False)),
+            force_rejudge=bool(getattr(args, "force_rejudge", False)),
         )
         print(json.dumps(res, indent=2))
         return 0 if res["all_ok"] else 1
@@ -1462,6 +1609,7 @@ def main(argv: list[str] | None = None) -> int:
                 auto_wait=args.auto_wait,
                 retry_infra_errors=args.retry_infra_errors,
                 dry_run_judge=args.dry_run_judge,
+                purge_jev_cache=bool(getattr(args, "purge_jev_cache", False)),
             )
         except FrozenInputsDriftError as exc:
             print(f"[FREEZE DRIFT] {exc}", file=sys.stderr)

@@ -9,6 +9,7 @@ Bu test dosyası, teslim paketindeki "ALL PASS" iddiasının tekrar üretilebili
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -39,13 +40,16 @@ from experiment import (
     _golden_jev_evidence_path,
     _study_expected_cells,
     build_calibration_report,
+    build_clean_blind_state,
     build_jev_package,
     collect_extra_hashes,
     collect_gate_e_evidence,
     gate_d_summary,
     golden_jev_passed,
     is_gate_task,
+    jev_cache_dir,
     jev_item_checks,
+    judge_blinded_with_fresh_cache,
     load_golden_jev_evidence,
     load_study_spec,
     packager_sha256,
@@ -894,3 +898,128 @@ def test_gate_item_count_is_four() -> None:
         "t2_cli_json_backward_compat",
         "t4_double_entry_and_immutability",
     }
+
+
+def _judge_fixture(tmp_path: Path, patch_text: str = "pkg-A") -> tuple[Path, Path]:
+    root = tmp_path / "root"
+    (root / "tasks" / "t1_spec_heavy").mkdir(parents=True)
+    (root / "tasks" / "t1_spec_heavy" / "prompt.md").write_text("görev", encoding="utf-8")
+    run_dir = root / "study" / "runs" / "R1"
+    (run_dir / "capture").mkdir(parents=True)
+    (run_dir / "deliverables").mkdir(parents=True)
+    (run_dir / "capture" / "workspace.patch").write_text(patch_text, encoding="utf-8")
+    return root, run_dir
+
+
+def _fake_judge(calls: list[str], existed: list[bool]):
+    def _inner(root_, study, run_id, task_id, blind_code, **kwargs):
+        cache = jev_cache_dir(study)
+        calls.append(blind_code)
+        existed.append((cache / f"{blind_code}.pass1.response.json").is_file())
+        state_text, _ = build_clean_blind_state(root_, task_id, study / "runs" / run_id)
+        for pass_no in (1, 2):
+            (cache / f"{blind_code}.pass{pass_no}.request.json").write_text(
+                json.dumps({"model": "jev-1.14.0", "state": state_text, "questions": {}}),
+                encoding="utf-8",
+            )
+            (cache / f"{blind_code}.pass{pass_no}.response.json").write_text(
+                json.dumps({"answers": {}}), encoding="utf-8"
+            )
+        return JudgeResult(
+            run_id=run_id, blind_code=blind_code, judge_model="jev-1.14.0", items=[], complete=False
+        )
+
+    return _inner
+
+
+def test_jev_cache_same_package_is_reused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _run = _judge_fixture(tmp_path)
+    calls: list[str] = []
+    existed: list[bool] = []
+    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+
+    _first, info1 = judge_blinded_with_fresh_cache(
+        root, root / "study", "R1", "t1_spec_heavy", "CODE"
+    )
+    _second, info2 = judge_blinded_with_fresh_cache(
+        root, root / "study", "R1", "t1_spec_heavy", "CODE"
+    )
+    assert calls == ["CODE", "CODE"]
+    assert info1["cache_removed"] == []
+    assert info2["cache_removed"] == []
+    assert info2["passes"][0]["reused_from_cache"] is True
+    assert existed == [False, True]
+
+
+def test_jev_cache_changed_package_invalidates_old_response(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, run = _judge_fixture(tmp_path)
+    calls: list[str] = []
+    existed: list[bool] = []
+    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+
+    judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
+    # paket değişti (yeni çıktı)
+    (run / "capture" / "workspace.patch").write_text("pkg-B farklı içerik", encoding="utf-8")
+
+    _result, info = judge_blinded_with_fresh_cache(
+        root, root / "study", "R1", "t1_spec_heavy", "CODE"
+    )
+    assert len(calls) == 2
+    assert set(info["cache_removed"]) == {
+        "CODE.pass1.response.json",
+        "CODE.pass2.response.json",
+    }
+    # Eski cevap çağrı ANINDA yoktu: yeniden üretildi
+    assert existed == [False, False]
+    assert info["passes"][0]["reused_from_cache"] is False
+
+
+def test_jev_cache_older_response_than_request_is_invalidated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _run = _judge_fixture(tmp_path)
+    calls: list[str] = []
+    existed: list[bool] = []
+    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
+
+    cache = jev_cache_dir(root / "study")
+    request = cache / "CODE.pass1.request.json"
+    response = cache / "CODE.pass1.response.json"
+    os.utime(response, (request.stat().st_mtime - 60, request.stat().st_mtime - 60))
+
+    _result, info = judge_blinded_with_fresh_cache(
+        root, root / "study", "R1", "t1_spec_heavy", "CODE"
+    )
+    assert "CODE.pass1.response.json" in info["cache_removed"]
+
+
+def test_jev_cache_purge_flag_removes_responses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _run = _judge_fixture(tmp_path)
+    calls: list[str] = []
+    existed: list[bool] = []
+    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
+
+    _result, info = judge_blinded_with_fresh_cache(
+        root, root / "study", "R1", "t1_spec_heavy", "CODE", purge=True
+    )
+    removed = set(info["cache_removed"])
+    assert "CODE.pass1.response.json" in removed
+    assert "CODE.pass1.request.json" in removed
+    assert info["passes"][0]["reused_from_cache"] is False
+
+
+def test_purge_flag_is_wired_in_cli() -> None:
+    out = subprocess.run(
+        [str(REPO_ROOT / ".venv/bin/python"), "experiment.py", "validate-golden", "--help"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    assert "--purge-jev-cache" in out
