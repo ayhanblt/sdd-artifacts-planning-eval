@@ -1,6 +1,6 @@
 # PROTOCOL — AI Setup Günlüğü · Bölüm 05: SDD, Artifacts, Planning & TDD (`sdd-artifacts-planning-eval`)
 
-> **Durum:** Plan onaylandı (12 Aralık 2026); doküman onaylı 112 koşuluk matrise hizalandı. **Freeze ve ana koşu ayrıca Ayhan'ın açık onayına bağlıdır.**  
+> **Durum:** Plan onaylandı (12 Aralık 2026); doküman onaylı 120 koşuluk matrise hizalandı. **Freeze ve ana koşu ayrıca Ayhan'ın açık onayına bağlıdır.**  
 > **Bağlı Tasarım:** [DESIGN.md](DESIGN.md)  
 > **Değişmez Motor:** `github.com/ayhanblt/agent-eval-core@514c384`
 
@@ -41,7 +41,7 @@
 2. Diskteki `uv.lock` SHA-256 `== env-pin.json["uv_lock_sha256"]`.
 3. `docker image inspect evalcore-base:latest --format '{{.Id}}'` `== env-pin.json["docker_image_id"]`.
 4. `models.codex_frontier` (`gpt-6.2-sol`) ile `models.claude_frontier` / `models.claude_workhorse` kimlikleri CLI tarafından kabul edilmelidir; disclosure modeli (`claude_explore`, `codex_explore`) yalnız `explore-v1` için kullanılır ve freeze sonrası hiçbir model kimliği değiştirilemez.
-5. **İmaj Değişmezliği:** Kapı 1 (smoke test), Kapı 2 (kalibrasyon) ve 112 ana koşu arasında `evalcore-base:latest` **asla yeniden derlenmez**.
+5. **İmaj Değişmezliği:** Kapı 1 (smoke test), Kapı 2 (kalibrasyon) ve 120 ana koşu arasında `evalcore-base:latest` **asla yeniden derlenmez**.
 
 ### 1.3 Gate 0 — Model Kimliği Doğrulama Maddeleri
 
@@ -145,7 +145,8 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 ### 4.1 Kapsam (`calibration-v1`)
 - `claude-sonnet-5-5` ve `gpt-6.2-sol`: `T1, T2, T4` × `R0` × `k = 4` → **24 koşu**
 - `claude-opus-5-5`: `T2, T4` × `R0` × `k = 4` → **8 koşu**
-- `T3` bu hafta kapsam dışıdır; Opus'un `T1` hücresi yoktur.
+- `T3` bu hafta kapsam dışıdır. Opus kalibrasyonda `T1, T2, T4` × `R0` × `k=4` = **12** koşar.
+- **Kapsam sınırı:** Ana matriste Opus `T1`'de yalnız `R0/R3` koşar (8 koşu); `R1/R2` olmadığı için Opus'un spec-heavy üstünlüğüne dair iddia kurulmaz, `T1` Opus dilimi yalnız `R3−R0` farkını ve Full SDD dayanıklılığını verir.
 - Altın çözüm kontrolü: her görevde `solution.sh` (Rejim B'de Oturum 1 + Oturum 2 altın çözümleri) çalıştırılır.
 
 ### 4.2 Geçme Kapıları (her model × görev hücresinde, `k = 4`)
@@ -179,7 +180,7 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 
 ### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)
 
-> Bir hücrenin ilk `R0` koşusu **`> 7.50`** ise o görevin kalan kalibrasyonu ve ilgili ana blokları **bütün modeller için** beklemeye alınır; görev düşürülmez, eksik hücre başka koşuyla doldurulmaz, modele özel muafiyet yok. Önce bağımsız inceleme sırasıyla veri sızıntısı, zayıf bağımsız/gizli testler, golden ve grader/Jev puanlama kusuru, capture ve izolasyon açığı arar. Kusur varsa görev zorlaştırılmaz, kök neden düzeltilir ve etkilenen kanıt geçersiz işaretlenir. Görev gerçekten kolaysa gizli tuzak eklemeden, belgelenmiş beklenen davranışa bağlı anlamlı çapraz kurallarla zorlaştırılır; görev ve etkilenen protokol/grader dosyaları için yeni sürüm numarası ve gerekçe kaydedilir. Yeni sürümde o görevi kullanan Sonnet, Sol ve Opus hücrelerinin tamamı yeniden kalibre edilir; eski ve yeni sürüm verileri birleştirilmez. `112`, kapılar geçildikten sonra çalıştırılacak matristir; **otomatik koşu yetkisi değildir**.
+> Bir hücrenin ilk `R0` koşusu **`> 7.50`** ise o görevin kalan kalibrasyonu ve ilgili ana blokları **bütün modeller için** beklemeye alınır; görev düşürülmez, eksik hücre başka koşuyla doldurulmaz, modele özel muafiyet yok. Önce bağımsız inceleme sırasıyla veri sızıntısı, zayıf bağımsız/gizli testler, golden ve grader/Jev puanlama kusuru, capture ve izolasyon açığı arar. Kusur varsa görev zorlaştırılmaz, kök neden düzeltilir ve etkilenen kanıt geçersiz işaretlenir. Görev gerçekten kolaysa gizli tuzak eklemeden, belgelenmiş beklenen davranışa bağlı anlamlı çapraz kurallarla zorlaştırılır; görev ve etkilenen protokol/grader dosyaları için yeni sürüm numarası ve gerekçe kaydedilir. Yeni sürümde o görevi kullanan Sonnet, Sol ve Opus hücrelerinin tamamı yeniden kalibre edilir; eski ve yeni sürüm verileri birleştirilmez. `120`, kapılar geçildikten sonra çalıştırılacak matristir; **otomatik koşu yetkisi değildir**.
 
 > **Freeze Kuralı:** Tüm kapılar geçtikten sonra `tasks/`, `specs/`, `injectors/`, `runners/`, `probes/` hash'lenip dondurulur. Freeze sonrası görev veya rubrikte **tek satır değişiklik yapılamaz**. Freeze ve ana koşu Ayhan'ın **açık onayına** bağlıdır.
 
@@ -243,7 +244,7 @@ Sonuç verileri görüldükten sonra öznel hariç tutma **yasaktır**. Yalnızc
 ## 7. Çalıştırma Topolojisi ve Operasyonel Plan
 
 - **İki Sağlayıcı Paralel Worker:**
-  - Worker 1 (Claude Code): `workers=1` sıralı (OAuth güvenli) — **`68`** ana koşu (`44` Sonnet + `20` Opus + `4` hibrit).
+  - Worker 1 (Claude Code): `workers=1` sıralı (OAuth güvenli) — **`76`** ana koşu (`44` Sonnet + `28` Opus + `4` hibrit).
   - Worker 2 (Codex CLI): `workers=1` sıralı — **`44`** ana koşu (`gpt-6.2-sol`).
 - **Koşu Sırası (Dengeli Karıştırma):** Her sağlayıcı içinde koşullar rastgele/döngüsel sırayla (`R0, R1, R2, R3, R4` blokları dengeli) çalıştırılır; böylece günün saatine bağlı olası API gecikmesi tek bir koşula yığılmaz.
 - **Ortam & Süreklilik:** Her koşu sıfır Docker container (`evalcore-base:latest`), lokal `caffeinate -i tmux` + `--active-window`. Opus'un daha yüksek OAuth kullanım ağırlığı nedeniyle Claude worker'ında her koşu arası güvenli pacing aralığı uygulanır.
@@ -258,13 +259,13 @@ Freeze sonrası yalnızca aşağıdaki ön-kayıtlı tablolar ve analizler birin
 1. **Tablo 1 — Ana Performans Özeti (Blok 1 & 2):** `claude-sonnet-5-5` ve `gpt-6.2-sol` için `R0–R4` bazında ortalama Ürün Puanı (± SD / %95 bootstrap CI), `pass@1`, `pass^4`, `G1/G2/G3` geçme oranları ve `process_score`.
 2. **Tablo 2 — Görev Rejimi × Yöntem Etkileşimi (`H2`, `H3`):**
    - `T1` (`SPEC_HEAVY`) vs `T2` (`PLAN_HEAVY`): `R1 (Plan)` vs `R2 (Spec)` farkı.
-   - Rejim A (Tek Oturum: `T1, T2`) vs Rejim B (2 Oturum Handoff: `T4`; `T3` bu hafta kapsam dışı): `Δ(R3 − R0)` karşılaştırması + Oturum 1→2 regresyon oranları. Opus ve hibrit yalnız `T2/T4` hücrelerinde koştuğu için bu karşılaştırma hücre-bazlı raporlanır.
+   - Rejim A (Tek Oturum: `T1, T2`) vs Rejim B (2 Oturum Handoff: `T4`; `T3` bu hafta kapsam dışı): `Δ(R3 − R0)` karşılaştırması + Oturum 1→2 regresyon oranları. Opus `T1`'de yalnız `R0/R3` koştuğu için bu karşılaştırma hücre-bazlı raporlanır; `T1` Opus dilimi yalnız `R3−R0` farkını verir.
 3. **Tablo 3 — Mekanizma Katmanı & Uyum Gerçeği (`H4`, `H5`):**
    - `artifact_compliance`, `pre_code_order`, `schema_contamination` (`R0–R4`).
    - Rejim B'de `artifact_drift` oranı ve drift olan vs. olmayan koşuların Ürün Puanı farkı.
    - `R4` (Hook'suz TDD): `tdd_red_green_verified` vs `tdd_compliance_theater` oranları + gerçek TDD uygulanan vs. uygulanmayan alt-grup Ürün Puanı / `pass^4` farkı (Bölüm 02 `0/8` ve Bölüm 04 `T4` hook bulgusuyla yan yana kıyaslama).
 4. **Tablo 4 — Model mi, Süreç mi, Hibrit mi? (`H6` — Blok 3 Üçgeni):**
-   - `Sonnet R0` vs `Sonnet R3` vs `Sol R0` vs `Sol R3` vs **`R3_HYBRID (Opus Plan → Sonnet Kod)`** vs `Opus R0` vs `Opus R3` (Opus/hibrit `T2/T4` hücreleriyle sınırlı): Ürün Puanı, `pass^4`, toplam token, duvar saati (dk), tahmini maliyet (`$`) ve **Pareto verimlilik cephesi**.
+   - `Sonnet R0` vs `Sonnet R3` vs `Sol R0` vs `Sol R3` vs **`R3_HYBRID (Opus Plan → Sonnet Kod)`** vs `Opus R0` vs `Opus R3` (Opus `T1`'de yalnız `R0/R3`, `T2/T4` hücreleriyle sınırlı): Ürün Puanı, `pass^4`, toplam token, duvar saati (dk), tahmini maliyet (`$`) ve **Pareto verimlilik cephesi**.
 5. **Tablo 5 — Verimlilik ve ROI Eşiği (`H7`):**
    - Her koşul için `ΔProduct Score / +10k token` ve `Δpass^4 / +dakika` — Rejim A'da *over-engineering* sınırı vs. Rejim B'de geri ödeme eşiği.
 6. **Ek Tablo — Şeffaflık & Hariç Tutma Dökümü:** Tüm `excluded_infra`, yeniden çalıştırma sayıları, `opus_code_leak` kayıtları ve Jev çift-geçiş hakem uyumu (`min_prob ≥ 0.80` kapsama oranı).

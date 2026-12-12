@@ -123,13 +123,13 @@ def _passing_gate(name: str) -> dict:
     return {"gate": name, "passed": True, "status": "passed", "detail": "test"}
 
 
-def test_main_matrix_is_112_runs(spec: dict) -> None:
-    assert _study_runs(spec["studies"]["main-v1"]) == 112
+def test_main_matrix_is_120_runs(spec: dict) -> None:
+    assert _study_runs(spec["studies"]["main-v1"]) == 120
 
 
-def test_calibration_is_at_most_32_and_only_r0(spec: dict) -> None:
+def test_calibration_is_36_and_only_r0(spec: dict) -> None:
     cal = spec["studies"]["calibration-v1"]
-    assert _study_runs(cal) == 32
+    assert _study_runs(cal) == 36
     for block in cal["blocks"]:
         assert block["conditions"] == ["R0"]
         assert int(block["repetitions"]) == 4
@@ -481,7 +481,7 @@ def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
 
 def test_every_study_builds_a_valid_matrix() -> None:
     """`evalcore validate` ile aynı kapı: her study gerçekten kurulabilmeli (explore-v1 dâhil)."""
-    expected = {"smoke-v1": 10, "calibration-v1": 32, "explore-v1": 8, "main-v1": 112}
+    expected = {"smoke-v1": 10, "calibration-v1": 36, "explore-v1": 8, "main-v1": 120}
     for study_id, runs in expected.items():
         assert len(build_matrix(REPO_ROOT, study_id)) == runs, study_id
 
@@ -1256,6 +1256,45 @@ def test_archived_runs_package_has_no_omitted_files() -> None:
 
     assert offenders == [], f"atlanan dosyalar: {offenders}"
     assert worst_state < 80_000, f"en büyük state çok büyük: {worst_state}"
+
+
+def test_opus_added_to_t1_in_main_and_calibration() -> None:
+    """Opus t1 dilimi: main'de R0/R3 x k4 = 8, kalibrasyonda t1 R0 x k4 = 4."""
+    spec = load_study_spec(REPO_ROOT)
+    main_blocks = spec["studies"]["main-v1"]["blocks"]
+    opus_t1 = [
+        b
+        for b in main_blocks
+        if b["tasks"] == ["t1_spec_heavy"]
+        and any(m["id"] == "claude-opus-5-5" for m in b["models"])
+    ]
+    assert len(opus_t1) == 1
+    assert opus_t1[0]["conditions"] == ["R0", "R3"]
+    assert int(opus_t1[0]["repetitions"]) == 4
+
+    cal_blocks = spec["studies"]["calibration-v1"]["blocks"]
+    cal_opus = next(b for b in cal_blocks if b["id"] == "cal-opus-r0")
+    assert "t1_spec_heavy" in cal_opus["tasks"]
+    assert cal_opus["conditions"] == ["R0"]
+    assert int(cal_opus["repetitions"]) == 4
+
+    # plan çıktısıyla sayısal tutarlılık
+    rows = build_matrix(REPO_ROOT, "main-v1")
+    opus_t1_rows = [
+        r
+        for r in rows
+        if r.task_id == "t1_spec_heavy" and r.model == "claude-opus-5-5"
+    ]
+    assert len(opus_t1_rows) == 8
+    assert sorted({r.condition for r in opus_t1_rows}) == ["R0", "R3"]
+
+    cal_rows = build_matrix(REPO_ROOT, "calibration-v1")
+    cal_opus_t1 = [
+        r
+        for r in cal_rows
+        if r.task_id == "t1_spec_heavy" and r.model == "claude-opus-5-5"
+    ]
+    assert len(cal_opus_t1) == 4
 
 
 def test_command_json_is_host_only_during_container_run(tmp_path: Path) -> None:

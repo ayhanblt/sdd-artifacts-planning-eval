@@ -81,11 +81,11 @@ studies:
             effort: medium
 
   calibration-v1:
-    title: "Bölüm 05 — Gate 2 Provider-Disjoint R0 Calibration (max 32 runs, k=4)"
+    title: "Bölüm 05 — Gate 2 Provider-Disjoint R0 Calibration (36 runs, k=4)"
     seed: 20260503
     phase: calibration
     effort: medium
-    note: "Ana veriye katılmaz. Toplam koşu en çok 32."
+    note: "Ana veriye katılmaz. Toplam koşu 36 (32 + Opus t1 R0 k4)."
     blocks:
       - id: cal-workhorse-sol-r0
         tasks: [t1_spec_heavy, t2_plan_heavy, t4_handoff_ledger]
@@ -99,7 +99,7 @@ studies:
             provider: codex
             effort: medium
       - id: cal-opus-r0
-        tasks: [t2_plan_heavy, t4_handoff_ledger]
+        tasks: [t1_spec_heavy, t2_plan_heavy, t4_handoff_ledger]
         conditions: [R0]
         repetitions: 4
         models:
@@ -133,7 +133,7 @@ studies:
             effort: medium
 
   main-v1:
-    title: "Bölüm 05 — SDD, Artifacts, Planning & TDD Main Matrix (112 runs, k=4)"
+    title: "Bölüm 05 — SDD, Artifacts, Planning & TDD Main Matrix (120 runs, k=4)"
     seed: 202605
     phase: main
     effort: medium
@@ -182,6 +182,14 @@ studies:
       - id: block3-opus-t4-tdd
         tasks: [t4_handoff_ledger]
         conditions: [R4]
+        repetitions: 4
+        models:
+          - id: claude-opus-5-5
+            provider: claude
+            effort: medium
+      - id: block3-opus-t1
+        tasks: [t1_spec_heavy]
+        conditions: [R0, R3]
         repetitions: 4
         models:
           - id: claude-opus-5-5
