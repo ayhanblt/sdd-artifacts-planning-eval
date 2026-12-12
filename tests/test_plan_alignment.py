@@ -53,6 +53,7 @@ from experiment import (
     load_study_spec,
     package_blind_state,
     packager_sha256,
+    rejudge_study,
     rubric_fingerprint,
     run_golden_jev,
     task_fingerprint,
@@ -1052,3 +1053,159 @@ def test_archived_run_state_is_untruncated(run_id: str, task_id: str, full_file:
 
     full_text = (workspace / full_file).read_text(encoding="utf-8")
     assert full_text.strip() in state, f"{run_id}: {full_file} tam olarak pakette yok"
+
+
+def _rejudge_fixture(tmp_path: Path) -> Path:
+    """Tek koşulu olan geçici study kökü."""
+    root = tmp_path / "root"
+    (root / "specs").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "specs/study.yaml", root / "specs/study.yaml")
+    task = root / "tasks" / "t1_spec_heavy"
+    task.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "tasks/t1_spec_heavy/task.yaml", task / "task.yaml")
+    shutil.copy(REPO_ROOT / "tasks/t1_spec_heavy/prompt.md", task / "prompt.md")
+
+    from datetime import UTC, datetime
+
+    from evalcore.schemas import MatrixRow, RunManifest
+
+    run = root / "artifacts" / "calibration-v1" / "runs" / "R1"
+    (run / "deliverables" / "src").mkdir(parents=True)
+    (run / "deliverables" / "src" / "a.py").write_text("PAKET-ICERIK\n", encoding="utf-8")
+    row = MatrixRow(
+        run_id="R1",
+        study_id="calibration-v1",
+        phase="calibration",
+        task_id="t1_spec_heavy",
+        condition="R0",
+        provider="claude",
+        model="claude-sonnet-5-5",
+        repeat=1,
+    )
+    manifest = RunManifest(
+        run_id="R1",
+        study_id="calibration-v1",
+        attempt_id="attempt-1",
+        row=row,
+        status="completed",
+        started_utc=datetime.now(UTC),
+    )
+    (run / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+    (run / "grade.json").write_text('{"grade": "eski"}', encoding="utf-8")
+    (run / "trace.json").write_text('{"trace": "eski"}', encoding="utf-8")
+    (run / "judge.json").write_text('{"judge": "eski"}', encoding="utf-8")
+    (run / "scorecard.json").write_text(
+        json.dumps({"run_id": "R1", "product_score": 5.0}), encoding="utf-8"
+    )
+    return root
+
+
+def test_rejudge_archives_previous_judge_and_keeps_grade(tmp_path: Path, monkeypatch) -> None:
+    """rejudge: eski judge.json arşivlenir, grade/trace değişmez, temiz state, rapor yenilenir."""
+    from types import SimpleNamespace
+
+    root = _rejudge_fixture(tmp_path)
+    run = root / "artifacts" / "calibration-v1" / "runs" / "R1"
+    grade_before = (run / "grade.json").read_bytes()
+    trace_before = (run / "trace.json").read_bytes()
+    judge_before = (run / "judge.json").read_bytes()
+
+    captured: dict[str, object] = {}
+
+    def fake_judge_state(root_, study, run_id, task_id, blind_code, **kwargs):
+        captured["state"] = kwargs.get("state_text")
+        captured["purge"] = kwargs.get("purge")
+        (study / "runs" / run_id / "judge.json").write_text('{"judge": "yeni"}', encoding="utf-8")
+        return (
+            JudgeResult(
+                run_id=run_id, blind_code=blind_code, judge_model="jev-1.14.0", items=[], complete=False
+            ),
+            {},
+        )
+
+    def fake_score_study(root_, study_id):
+        return [SimpleNamespace(run_id="R1", product_score=7.0)]
+
+    report_calls: list[str] = []
+
+    def fake_report(root_, study_id):
+        report_calls.append(study_id)
+        return {
+            "all_gates_passed": True,
+            "scope": {"matrix_complete": True},
+            "cells": [{"cell_passed": True}],
+            "gate_d": {"status": "passed"},
+            "gate_e": {"passed": True},
+        }
+
+    monkeypatch.setattr("experiment.judge_state_packaged", fake_judge_state)
+    monkeypatch.setattr("experiment.score_study", fake_score_study)
+    monkeypatch.setattr("experiment.write_calibration_report", fake_report)
+
+    summary = rejudge_study(root, "calibration-v1", allow_stale_freeze=True)
+
+    assert summary["rejudged_count"] == 1 and summary["skipped_count"] == 0
+    assert summary["runs"][0]["old_product_score"] == 5.0
+    assert summary["runs"][0]["new_product_score"] == 7.0
+    assert summary["runs"][0]["delta"] == 2.0
+    assert summary["all_gates_passed"] is True
+    assert report_calls == ["calibration-v1"]
+
+    assert (run / "judge.prev.json").read_bytes() == judge_before, "eski judge arşivlenmedi"
+    assert (run / "judge.json").read_text(encoding="utf-8") == '{"judge": "yeni"}'
+    assert (run / "grade.json").read_bytes() == grade_before, "grade.json değişmemeli"
+    assert (run / "trace.json").read_bytes() == trace_before, "trace.json değişmemeli"
+
+    state = str(captured["state"])
+    assert "[patch truncated" not in state and "[deliverable truncated" not in state
+    assert "PAKET-ICERIK" in state
+
+
+def test_rejudge_task_filter_and_purge(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    root = _rejudge_fixture(tmp_path)
+    study = root / "artifacts" / "calibration-v1"
+    cache = study / "blind" / "jev_raw"
+    cache.mkdir(parents=True, exist_ok=True)
+    (cache / "CODE.pass1.response.json").write_text("{}", encoding="utf-8")
+
+    def fake_judge_state(root_, study_dir, run_id, task_id, blind_code, **kwargs):
+        return (
+            JudgeResult(
+                run_id=run_id, blind_code=blind_code, judge_model="jev-1.14.0", items=[], complete=False
+            ),
+            {},
+        )
+
+    monkeypatch.setattr("experiment.judge_state_packaged", fake_judge_state)
+    monkeypatch.setattr(
+        "experiment.score_study", lambda root_, study_id: [SimpleNamespace(run_id="R1", product_score=6.0)]
+    )
+    monkeypatch.setattr(
+        "experiment.write_calibration_report",
+        lambda root_, study_id: {
+            "all_gates_passed": False,
+            "scope": {"matrix_complete": True},
+            "cells": [],
+            "gate_d": {"status": "failed"},
+            "gate_e": {"passed": True},
+        },
+    )
+
+    # eşleşmeyen filtre -> koşu atlanır
+    summary = rejudge_study(root, "calibration-v1", tasks={"t4_handoff_ledger"}, allow_stale_freeze=True)
+    assert summary["rejudged_count"] == 0
+    assert summary["skipped_runs"] == ["R1"]
+
+    # filtre eşleşsin ve purge çalışsın (mapping blind code'u rejudge üretir)
+    summary = rejudge_study(
+        root, "calibration-v1", tasks={"t1_spec_heavy"}, purge_jev_cache=True, allow_stale_freeze=True
+    )
+    assert summary["rejudged_count"] == 1
+
+
+def test_rejudge_requires_explicit_stale_freeze(tmp_path: Path) -> None:
+    root = _rejudge_fixture(tmp_path)
+    with pytest.raises(FrozenInputsDriftError, match="allow-stale-freeze"):
+        rejudge_study(root, "calibration-v1")

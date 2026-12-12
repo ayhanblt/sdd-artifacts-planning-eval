@@ -684,6 +684,7 @@ def judge_blinded_with_fresh_cache(
         )
     info = {
         "package_sha256": state_sha,
+        "package_chars": len(state),
         "cache_removed": prep["removed"],
         "passes": passes,
         "dry_run": dry_run,
@@ -1430,6 +1431,116 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
     return report
 
 
+def rejudge_study(
+    root: Path,
+    study_id: str = "calibration-v1",
+    *,
+    tasks: set[str] | None = None,
+    purge_jev_cache: bool = False,
+    allow_stale_freeze: bool = False,
+) -> dict[str, Any]:
+    """Mevcut koşuları YERİNDE yeniden yargılar; ajan koşusu tekrar edilmez.
+
+    grade.json ve trace.json aynen kalır; eski judge.json `judge.prev.json` olarak arşivlenir.
+    Sonunda `score_study` ve `write_calibration_report` çalışır.
+    """
+    freeze_note: str | None = None
+    try:
+        load_or_verify_freeze(root, study_id)
+    except (FileNotFoundError, ValueError) as exc:
+        if not allow_stale_freeze:
+            raise FrozenInputsDriftError(
+                f"Freeze doğrulanamadı ({exc}). Yeni ajan verisi üretilmiyorsa "
+                "`--allow-stale-freeze` ile açık onay verilebilir (risk: kilit sapması kabul edilir)."
+            ) from exc
+        freeze_note = str(exc)
+        print(
+            f"[FREEZE] --allow-stale-freeze: kilit sapması kabul edildi -> {exc}",
+            file=sys.stderr,
+        )
+
+    sdir = study_dir(root, study_id)
+    runs_dir = sdir / "runs"
+    if not runs_dir.is_dir():
+        raise FileNotFoundError(f"Koşu dizini yok: {runs_dir}")
+
+    run_ids = sorted(p.name for p in runs_dir.iterdir() if (p / "manifest.json").is_file())
+    mapping = ensure_blind_mapping(sdir, run_ids)
+
+    rejudged: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for rid in run_ids:
+        rdir = runs_dir / rid
+        manifest = RunManifest.model_validate_json(
+            (rdir / "manifest.json").read_text(encoding="utf-8")
+        )
+        task_id = manifest.row.task_id
+        if tasks and task_id not in tasks:
+            skipped.append(rid)
+            continue
+
+        old_score: float | None = None
+        sc_path = rdir / "scorecard.json"
+        if sc_path.is_file():
+            try:
+                old_score = ScoreCard.model_validate_json(
+                    sc_path.read_text(encoding="utf-8")
+                ).product_score
+            except (OSError, ValueError):
+                # eski/eksik şema: yalnız product_score alanını oku (delta için yeterli)
+                try:
+                    raw_score = json.loads(sc_path.read_text(encoding="utf-8")).get(
+                        "product_score"
+                    )
+                    old_score = float(raw_score) if raw_score is not None else None
+                except (OSError, ValueError, TypeError):
+                    old_score = None
+
+        judge_path = rdir / "judge.json"
+        if judge_path.is_file():
+            shutil.copy2(judge_path, rdir / "judge.prev.json")
+
+        _result, info = judge_blinded_with_fresh_cache(
+            root, sdir, rid, task_id, mapping[rid], purge=purge_jev_cache
+        )
+        rejudged.append(
+            {
+                "run_id": rid,
+                "task_id": task_id,
+                "model": manifest.row.model,
+                "old_product_score": old_score,
+                "package_chars": info["package_chars"],
+                "cache_removed": info["cache_removed"],
+            }
+        )
+
+    cards = score_study(root, study_id)
+    by_run = {card.run_id: card.product_score for card in cards}
+    for row in rejudged:
+        row["new_product_score"] = by_run.get(row["run_id"])
+        old = row["old_product_score"]
+        new = row["new_product_score"]
+        row["delta"] = None if (old is None or new is None) else round(new - old, 3)
+
+    report = write_calibration_report(root, study_id)
+    return {
+        "study_id": study_id,
+        "rejudged_count": len(rejudged),
+        "skipped_count": len(skipped),
+        "skipped_runs": skipped,
+        "freeze_note": freeze_note,
+        "purge_jev_cache": purge_jev_cache,
+        "runs": rejudged,
+        "all_gates_passed": report["all_gates_passed"],
+        "matrix_complete": report["scope"]["matrix_complete"],
+        "cells_passed": sum(1 for c in report["cells"] if c["cell_passed"]),
+        "cells_total": len(report["cells"]),
+        "gate_d_status": report["gate_d"]["status"],
+        "gate_e_passed": report["gate_e"]["passed"],
+        "report_path": str((root / REPORTS_DIR / CALIBRATION_REPORT_NAME).relative_to(root)),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="sdd-artifacts-planning-eval CLI (Bölüm 05)")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1480,6 +1591,22 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="Delete cached Jev pass responses for this study (default: off)",
         )
+
+    p_rej = sub.add_parser(
+        "rejudge", help="Re-judge existing runs in place (no agent runs; uses archived workspaces)"
+    )
+    p_rej.add_argument("--study", default="calibration-v1")
+    p_rej.add_argument(
+        "--tasks",
+        default=None,
+        help="Comma-separated task ids to re-judge (default: all runs in the study)",
+    )
+    p_rej.add_argument("--purge-jev-cache", action="store_true")
+    p_rej.add_argument(
+        "--allow-stale-freeze",
+        action="store_true",
+        help="Proceed even if freeze lock is missing/stale (no new agent data is produced)",
+    )
 
     p_ana = sub.add_parser("analyze", help="Generate PROTOCOL.md §8 analysis tables")
     p_ana.add_argument("--study", default="main-v1")
@@ -1550,6 +1677,30 @@ def main(argv: list[str] | None = None) -> int:
             crep = write_calibration_report(REPO_ROOT, sid)
             print(f"[Gate 2B Calibration] all_gates_passed={crep['all_gates_passed']} ({crep['total_cards']} runs) -> artifacts/reports/calibration-report.json")
             return 0 if crep["all_gates_passed"] else 1
+        return 0
+
+    if args.cmd == "rejudge":
+        task_filter = (
+            {t.strip() for t in str(args.tasks).split(",") if t.strip()} if args.tasks else None
+        )
+        try:
+            summary = rejudge_study(
+                REPO_ROOT,
+                args.study,
+                tasks=task_filter,
+                purge_jev_cache=bool(args.purge_jev_cache),
+                allow_stale_freeze=bool(args.allow_stale_freeze),
+            )
+        except FrozenInputsDriftError as exc:
+            print(f"[REJUDGE BLOCKED] {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(summary, indent=2))
+        print(
+            f"[REJUDGE] {summary['rejudged_count']} koşu yeniden yargılandı, "
+            f"{summary['skipped_count']} atlandı | hücre {summary['cells_passed']}/"
+            f"{summary['cells_total']} | gate_d={summary['gate_d_status']} "
+            f"gate_e={summary['gate_e_passed']} all_gates={summary['all_gates_passed']}"
+        )
         return 0
 
     if args.cmd == "analyze":
