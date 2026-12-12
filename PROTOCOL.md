@@ -120,7 +120,7 @@ Performansa bakmadan önce tüm mekanik parçaların iki sağlayıcıda da kusur
 3. `Rejim B` Context-Reset smoke: `T4` × `R3` — **1 koşu** (Oturum 1 snapshot, sohbet sıfırlama, Oturum 2 aynı workspace).
 4. `R3_HYBRID` smoke: `T4` × `R3_HYBRID` — **1 koşu** (Opus Faz A `opus_code_leak == 0` + Sonnet Faz B devralma + Jev körlük filtresi `0` `.sdd/` sızıntısı).
 
-**Geçme Şartı:** `10/10` mekanik doğrulama geçmeden Kapı 2'ye geçilmez; sonuçlar `specs/harness-support.json` içine kilitlenir. Capture veya körlük smoke'u eksik olan koşu geçmiş sayılmaz.
+**Geçme Şartı:** `10/10` mekanik doğrulama geçmeden Kapı 2'ye geçilmez; sonuçlar `artifacts/reports/harness-support.json` içine kilitlenir. Capture veya körlük smoke'u eksik olan koşu geçmiş sayılmaz.
 
 ---
 
@@ -144,7 +144,7 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testler **`10/10`** + gerçek kör Jev **`10/10`** |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
-> **Kanıt yolları:** Kapı D kanıtı `specs/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev; dosya görev parmak izi + rubrik SHA-256 taşır, görev/rubrik değişirse kanıt **eskimiş** sayılır); Kapı E kanıtı `specs/harness-support.json` (10/10 smoke, her koşuda `blinding_zero_leak` dâhil). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
+> **Kanıt yolları:** `specs/` yalnız girdidir, üretilen raporlar `artifacts/reports/` altına yazılır (freeze hash'i `specs/` ağacını kapsar). Kapı D kanıtı `artifacts/reports/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev; dosya görev parmak izi + rubrik SHA-256 taşır, görev/rubrik değişirse kanıt **eskimiş** sayılır); Kapı E kanıtı `artifacts/reports/harness-support.json` (10/10 smoke, her koşuda `blinding_zero_leak` dâhil). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
 
 ### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)
 
@@ -215,6 +215,6 @@ Freeze sonrası yalnızca aşağıdaki ön-kayıtlı tablolar ve analizler birin
 6. **Ek Tablo — Şeffaflık & Hariç Tutma Dökümü:** Tüm `excluded_infra`, yeniden çalıştırma sayıları, `opus_code_leak` kayıtları ve Jev çift-geçiş hakem uyumu (`min_prob ≥ 0.80` kapsama oranı).
 
 ### Yayın & Tekrarlanabilirlik Checklist'i
-- [ ] `specs/env-pin.json`, `specs/harness-support.json`, `specs/calibration-report.json`, `specs/bias-audit-signoff.md` repoda eksiksiz.
+- [ ] `specs/env-pin.json` ve `specs/bias-audit-signoff.md` girdi olarak; `artifacts/reports/harness-support.json`, `artifacts/reports/calibration-report.json`, `artifacts/reports/golden-jev/` çıktı olarak eksiksiz.
 - [ ] Tüm ham izler (`.jsonl`), `.sdd/` artifact arşivleri ve Jev puanları açık kaynak repoda.
 - [ ] TR + EN makalelerde **Çıkar Beyanı**, **Kısıtlar** (saf Python kapsamı, 2 sağlayıcı, hook'suz TDD) ve Bölüm 01–05 sentez tablosu yer alır.

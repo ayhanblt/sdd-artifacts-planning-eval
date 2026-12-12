@@ -298,7 +298,20 @@ def _execute_and_evaluate_study(
     return score_study(root, study_id)
 
 
-GOLDEN_JEV_SUBDIR = Path("specs") / "golden-jev"
+# Rapor yolları: `specs/` yalnız GİRDİDİR (evalcore freeze hash'i tüm specs/ ağacını kapsar).
+# Üretilen her rapor `artifacts/reports/` altına yazılır; böylece rapor yazımı freeze kilidini kırmaz.
+REPORTS_DIR = Path("artifacts") / "reports"
+HARNESS_REPORT_NAME = "harness-support.json"
+CALIBRATION_REPORT_NAME = "calibration-report.json"
+GOLDEN_JEV_DIRNAME = "golden-jev"
+GOLDEN_JEV_SUBDIR = REPORTS_DIR / GOLDEN_JEV_DIRNAME
+
+
+def reports_root(root: Path) -> Path:
+    """`artifacts/reports/` dizinini (gerekirse oluşturup) döndürür."""
+    path = root / REPORTS_DIR
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 GOLDEN_JEV_SCHEMA_VERSION = 1
 
 
@@ -381,7 +394,7 @@ def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> 
     """Altın çözüm için GERÇEK kör Jev yolunu çalıştırır — model/API çağrısı YAPAR.
 
     Yalnız `validate-golden --with-jev` ile, ücretli çağrı yetkisi verildiğinde çalıştırılır.
-    Kanıt `specs/golden-jev/<task>.json` olarak görev/rubrik parmak iziyle saklanır.
+    Kanıt `artifacts/reports/golden-jev/<task>.json` olarak görev/rubrik parmak iziyle saklanır.
     """
     synth_study = root / GOLDEN_JEV_SUBDIR
     run_dir = synth_study / "runs" / task_id
@@ -724,7 +737,7 @@ def analyze_study(root: Path, study_id: str) -> dict[str, Any]:
 
 
 def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict[str, Any]:
-    """Inspect Gate 1 smoke runs and write `specs/harness-support.json`."""
+    """Inspect Gate 1 smoke runs and write `artifacts/reports/harness-support.json`."""
     sdir = study_dir(root, study_id)
     runs_dir = sdir / "runs"
     records: list[dict[str, Any]] = []
@@ -805,7 +818,7 @@ def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict
         "all_passed": len(records) == 10 and all(r["passed"] for r in records),
         "runs": records,
     }
-    out_path = root / "specs" / "harness-support.json"
+    out_path = reports_root(root) / HARNESS_REPORT_NAME
     out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     return summary
 
@@ -853,10 +866,10 @@ def verify_run_blinding(root: Path, task_id: str, run_dir: Path) -> dict[str, An
 
 
 def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
-    """Kapı E — capture ve körlük smoke kanıtı (`specs/harness-support.json`)."""
+    """Kapı E — capture ve körlük smoke kanıtı (`artifacts/reports/harness-support.json`)."""
     spec = load_study_spec(root)
     expected_smoke = sum(_study_expected_cells(spec, "smoke-v1").values())
-    hs_path = root / "specs" / "harness-support.json"
+    hs_path = root / REPORTS_DIR / HARNESS_REPORT_NAME
     summary: dict[str, Any] = {}
     if hs_path.is_file():
         try:
@@ -883,7 +896,7 @@ def collect_gate_e_evidence(root: Path) -> dict[str, Any]:
     )
     return {
         "gate": "E",
-        "source": "specs/harness-support.json",
+        "source": str(REPORTS_DIR / HARNESS_REPORT_NAME),
         "expected_smoke_runs": expected_smoke,
         "observed_smoke_runs": int(summary.get("total_count", 0) or 0),
         "missing_capture_or_blinding_runs": missing,
@@ -1007,7 +1020,7 @@ def build_calibration_report(
 
 
 def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> dict[str, Any]:
-    """Kapı 2 (A/B/C) + Kapı D + Kapı E raporunu yazar -> `specs/calibration-report.json`."""
+    """Kapı 2 (A/B/C) + Kapı D + Kapı E raporunu yazar -> `artifacts/reports/calibration-report.json`."""
     spec = load_study_spec(root)
     expected = _study_expected_cells(spec, study_id)
 
@@ -1034,7 +1047,7 @@ def write_calibration_report(root: Path, study_id: str = "calibration-v1") -> di
     report = build_calibration_report(
         cards, expected, study_id=study_id, gate_d=gate_d, gate_e=gate_e
     )
-    (root / "specs" / "calibration-report.json").write_text(
+    (reports_root(root) / CALIBRATION_REPORT_NAME).write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
     return report
@@ -1051,7 +1064,7 @@ def main(argv: list[str] | None = None) -> int:
     p_golden.add_argument(
         "--with-jev",
         action="store_true",
-        help="Run the real blind Jev path (paid/model calls) and store specs/golden-jev evidence",
+        help="Run the real blind Jev path (paid/model calls) and store artifacts/reports/golden-jev evidence",
     )
 
     p_freeze = sub.add_parser("freeze", help="Freeze study specs & hashes")
@@ -1134,11 +1147,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Completed {sid}: {study_status(REPO_ROOT, sid)}, scored={len(cards)}")
         if args.cmd == "smoke":
             hrep = write_harness_support_report(REPO_ROOT, sid)
-            print(f"[Gate 1 Harness Support] {hrep['passed_count']}/{hrep['total_count']} mechanical checks passed -> specs/harness-support.json")
+            print(f"[Gate 1 Harness Support] {hrep['passed_count']}/{hrep['total_count']} mechanical checks passed -> artifacts/reports/harness-support.json")
             return 0 if hrep["all_passed"] else 1
         if args.cmd == "calibrate":
             crep = write_calibration_report(REPO_ROOT, sid)
-            print(f"[Gate 2B Calibration] all_gates_passed={crep['all_gates_passed']} ({crep['total_cards']} runs) -> specs/calibration-report.json")
+            print(f"[Gate 2B Calibration] all_gates_passed={crep['all_gates_passed']} ({crep['total_cards']} runs) -> artifacts/reports/calibration-report.json")
             return 0 if crep["all_gates_passed"] else 1
         return 0
 

@@ -169,6 +169,8 @@ Her koşuda özel `probes/sdd_probe.py` tarafından şu sinyaller çıkarılır:
 
 `agent-eval-core@514c384` değiştirilmeden, yeni repoda kurulacak iskelet:
 
+> **Kural:** `specs/` = girdi, `artifacts/reports/` = çıktı. `evalcore` freeze hash'i `specs/` ağacının tamamını kapsadığı için üretilen hiçbir rapor `specs/` altına yazılmaz; aksi halde smoke/kalibrasyon çıktısı kendi freeze kilidini kırar.
+
 ```text
 sdd-artifacts-planning-eval/
 ├── DESIGN.md                        # Bu belge
@@ -176,13 +178,14 @@ sdd-artifacts-planning-eval/
 ├── pyproject.toml                   # agent-eval-core @ git+...@514c384 pinli
 ├── uv.lock                          # SHA-256 specs/env-pin.json'da kilitli
 ├── experiment.py                    # Env-pin doğrulama, Rejim B & Hybrid orkestrasyon, CLI
-├── specs/
+├── specs/                            # YALNIZ GİRDİ: freeze hash'i bu ağacın tamamını kapsar
 │   ├── env-pin.json                 # core_sha, uv.lock sha256, docker_image_id, codex_frontier (gpt-6.2-sol) kesin ID
 │   ├── conditions.yaml              # R0-R4 + R3_HYBRID şema & prompt protokolleri
-│   ├── harness-support.json         # Gate 1 mekanik smoke çıktısı (experiment.py üretir)
-│   ├── calibration-report.json      # Gate 2 kalibrasyon sonuçları (A/B/C + D + E)
-│   ├── golden-jev/                  # Gate D: altın çözüm kör Jev kanıtı (validate-golden --with-jev)
 │   └── bias-audit-signoff.md        # Freeze öncesi bağımsız yanlılık denetimi
+├── artifacts/reports/                # ÇIKTI: üretilen raporlar (freeze hash'ine girmez)
+│   ├── harness-support.json         # Gate 1 mekanik smoke çıktısı
+│   ├── calibration-report.json      # Gate 2 kalibrasyon sonuçları (A/B/C + D + E)
+│   └── golden-jev/                  # Gate D: altın çözüm kör Jev kanıtı (validate-golden --with-jev)
 ├── injectors/
 │   └── sdd_protocol.py              # Harness-bağımsız .sdd/ talimatı + native Plan Mode kapalı
 ├── runners/

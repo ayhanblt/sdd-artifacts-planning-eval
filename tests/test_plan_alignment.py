@@ -9,15 +9,19 @@ Bu test dosyası, teslim paketindeki "ALL PASS" iddiasının tekrar üretilebili
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 import yaml
 from evalcore.config import build_matrix
+from evalcore.runner import collect_study_hashes, freeze_study, load_or_verify_freeze
 from evalcore.schemas import GateResults, ScoreCard
 
 from experiment import (
     REPO_ROOT,
+    REPORTS_DIR,
+    _golden_jev_evidence_path,
     _study_expected_cells,
     build_calibration_report,
     collect_gate_e_evidence,
@@ -27,6 +31,7 @@ from experiment import (
     load_study_spec,
     rubric_fingerprint,
     task_fingerprint,
+    write_harness_support_report,
 )
 
 ACTIVE_FILES = (
@@ -139,9 +144,16 @@ def test_removed_model_absent_from_active_files() -> None:
         assert stale not in text, f"{rel} hâlâ '{stale}' içeriyor"
 
 
-def test_old_reports_are_archived_not_active() -> None:
+def test_reports_live_outside_specs() -> None:
+    """`specs/` girdi deposudur; üretilen raporlar orada durmaz (freeze hash'i kırılmasın)."""
+    assert "specs" not in REPORTS_DIR.parts
+    assert REPORTS_DIR.parts[0] == "artifacts"
     assert not (REPO_ROOT / "specs" / "harness-support.json").is_file()
     assert not (REPO_ROOT / "specs" / "calibration-report.json").is_file()
+    assert not (REPO_ROOT / "specs" / "golden-jev").exists()
+    jev_path = _golden_jev_evidence_path(REPO_ROOT, "t1_spec_heavy")
+    rel = jev_path.relative_to(REPO_ROOT)
+    assert rel.parts[0] == "artifacts" and "specs" not in rel.parts
     assert (REPO_ROOT / "artifacts" / "historical" / "README.md").is_file()
 
 
@@ -237,7 +249,7 @@ def test_gate_d_evidence_is_bound_to_task_and_rubric(tmp_path: Path) -> None:
     task_dir = tmp_path / "tasks" / "t1_spec_heavy"
     task_dir.mkdir(parents=True)
     (task_dir / "prompt.md").write_text("görev", encoding="utf-8")
-    evidence_dir = tmp_path / "specs" / "golden-jev"
+    evidence_dir = tmp_path / "artifacts" / "reports" / "golden-jev"
     evidence_dir.mkdir(parents=True)
 
     current_task = task_fingerprint(task_dir)
@@ -328,6 +340,7 @@ def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
     (tmp_path / "specs" / "study.yaml").write_text(
         (REPO_ROOT / "specs" / "study.yaml").read_text(encoding="utf-8"), encoding="utf-8"
     )
+    (tmp_path / "artifacts" / "reports").mkdir(parents=True)
     runs = [
         {
             "run_id": f"SMK-{i:03d}",
@@ -346,7 +359,7 @@ def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
         "all_passed": True,
         "runs": runs,
     }
-    (tmp_path / "specs" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
+    (tmp_path / "artifacts" / "reports" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
     evidence = collect_gate_e_evidence(tmp_path)
     assert evidence["passed"] is False
     assert evidence["blinding_verified_runs"] == 0
@@ -354,7 +367,7 @@ def test_gate_e_requires_blinding_evidence(tmp_path: Path) -> None:
 
     for run in runs:
         run["checks"]["blinding_zero_leak"] = True
-    (tmp_path / "specs" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
+    (tmp_path / "artifacts" / "reports" / "harness-support.json").write_text(json.dumps(summary), encoding="utf-8")
     assert collect_gate_e_evidence(tmp_path)["passed"] is True
 
 
@@ -363,3 +376,32 @@ def test_every_study_builds_a_valid_matrix() -> None:
     expected = {"smoke-v1": 10, "calibration-v1": 32, "explore-v1": 8, "main-v1": 112}
     for study_id, runs in expected.items():
         assert len(build_matrix(REPO_ROOT, study_id)) == runs, study_id
+
+
+def test_report_writes_keep_specs_hashes_and_freeze(tmp_path: Path) -> None:
+    """Rapor yazımı `specs/` hash kümesini değiştirmez; freeze kilidi geçerli kalır.
+
+    evalcore `collect_study_hashes` tüm `specs/` ağacını hash'lediği için raporlar oraya
+    yazılırsa freeze kilidi kırılıyordu. Bu test o hatanın geri gelmesini engeller.
+    """
+    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
+    shutil.copy2(REPO_ROOT / "experiment.py", tmp_path / "experiment.py")
+    for rel in ("probes", "tasks"):
+        if (REPO_ROOT / rel).is_dir():
+            shutil.copytree(REPO_ROOT / rel, tmp_path / rel)
+
+    before = collect_study_hashes(tmp_path)
+    freeze_study(tmp_path, "smoke-v1", allow_missing_image=True)
+    load_or_verify_freeze(tmp_path, "smoke-v1")
+
+    write_harness_support_report(tmp_path, "smoke-v1")
+
+    after = collect_study_hashes(tmp_path)
+    assert before == after, "rapor yazımı specs/ hash kümesini değiştirmemeli"
+
+    # Freeze kilidi rapor yazımından sonra da geçerli
+    lock = load_or_verify_freeze(tmp_path, "smoke-v1")
+    assert lock.study_id == "smoke-v1"
+
+    assert (tmp_path / "artifacts" / "reports" / "harness-support.json").is_file()
+    assert not (tmp_path / "specs" / "harness-support.json").exists()
