@@ -27,6 +27,8 @@ from evalcore.schemas import (
 
 from experiment import (
     GATE_D_ITEM_PASSES_REQUIRED,
+    GOLDEN_JEV_PACKAGE_VERSION,
+    GOLDEN_JEV_SCHEMA_VERSION,
     JEV_PACKAGE_MAX_CHARS,
     REPO_ROOT,
     REPORTS_DIR,
@@ -43,6 +45,7 @@ from experiment import (
     is_gate_task,
     load_golden_jev_evidence,
     load_study_spec,
+    packager_sha256,
     rubric_fingerprint,
     run_golden_jev,
     task_fingerprint,
@@ -261,43 +264,121 @@ def test_gate_e_reports_missing_evidence(tmp_path: Path) -> None:
     assert evidence["observed_smoke_runs"] == 0
 
 
-def test_gate_d_evidence_is_bound_to_task_and_rubric(tmp_path: Path) -> None:
-    """Görev/rubrik değişince eski Jev kanıtı geçerli sayılmaz (eskimiş)."""
-    task_dir = tmp_path / "tasks" / "t1_spec_heavy"
-    task_dir.mkdir(parents=True)
-    (task_dir / "prompt.md").write_text("görev", encoding="utf-8")
-    evidence_dir = tmp_path / "artifacts" / "reports" / "golden-jev"
-    evidence_dir.mkdir(parents=True)
-
-    current_task = task_fingerprint(task_dir)
-    current_rubric = rubric_fingerprint(tmp_path)
-    payload = {
-        "schema_version": 1,
-        "task_id": "t1_spec_heavy",
-        "task_fingerprint": current_task,
-        "rubric_sha256": current_rubric,
+def _evidence_payload(
+    root: Path,
+    task_id: str,
+    *,
+    schema_version: int = GOLDEN_JEV_SCHEMA_VERSION,
+    package_version: int | None = GOLDEN_JEV_PACKAGE_VERSION,
+    packager: str | None = None,
+    task_fingerprint_value: str | None = None,
+) -> dict:
+    task_dir = root / "tasks" / task_id
+    payload: dict = {
+        "schema_version": schema_version,
+        "task_id": task_id,
+        "task_fingerprint": task_fingerprint_value or task_fingerprint(task_dir),
+        "rubric_sha256": rubric_fingerprint(root),
         "generated_utc": "2026-12-12T00:00:00Z",
         "jev": {
-            "run_id": "golden-t1_spec_heavy",
+            "run_id": f"golden-{task_id}",
             "blind_code": "golden",
             "judge_model": "jev-1.14.0",
             "items": [],
             "complete": True,
         },
     }
-    path = evidence_dir / "t1_spec_heavy.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    assert load_golden_jev_evidence(tmp_path, "t1_spec_heavy")["status"] == "ok"
+    if package_version is not None:
+        payload["package_schema_version"] = package_version
+    payload["packager_sha256"] = packager if packager is not None else packager_sha256()
+    return payload
 
-    # Görev metni değişir -> parmak izi değişir -> kanıt eskimiş
-    (task_dir / "prompt.md").write_text("görev v2", encoding="utf-8")
-    stale = load_golden_jev_evidence(tmp_path, "t1_spec_heavy")
+
+def _write_evidence(root: Path, task_id: str, payload: dict) -> Path:
+    path = _golden_jev_evidence_path(root, task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _task_root(tmp_path: Path, task_id: str = "t1_spec_heavy") -> Path:
+    task_dir = tmp_path / "tasks" / task_id
+    task_dir.mkdir(parents=True)
+    (task_dir / "prompt.md").write_text("görev", encoding="utf-8")
+    return tmp_path
+
+
+def test_gate_d_evidence_is_bound_to_task_and_rubric(tmp_path: Path) -> None:
+    root = _task_root(tmp_path)
+    path = _write_evidence(root, "t1_spec_heavy", _evidence_payload(root, "t1_spec_heavy"))
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
+
+    (root / "tasks/t1_spec_heavy/prompt.md").write_text("görev v2", encoding="utf-8")
+    stale = load_golden_jev_evidence(root, "t1_spec_heavy")
     assert stale["status"] == "stale"
     assert stale["jev"] is None
+    assert path.is_file(), "eski kanıt silinmemeli"
 
-    # Eski biçim (sürüm alanı yok) de eskimiş sayılır
-    path.write_text(json.dumps({"run_id": "golden", "items": [], "complete": True}), encoding="utf-8")
-    assert load_golden_jev_evidence(tmp_path, "t1_spec_heavy")["status"] == "stale"
+
+def test_evidence_without_package_version_is_stale(tmp_path: Path) -> None:
+    """Eski biçim kanıt (paket sürümü yok) geçerli sayılmaz, silinmez."""
+    root = _task_root(tmp_path)
+    payload = _evidence_payload(root, "t1_spec_heavy", schema_version=1, package_version=None)
+    payload.pop("packager_sha256", None)
+    path = _write_evidence(root, "t1_spec_heavy", payload)
+    evidence = load_golden_jev_evidence(root, "t1_spec_heavy")
+    assert evidence["status"] == "stale"
+    assert "paket sürümü" in evidence["reason"]
+    assert path.is_file()
+
+
+def test_evidence_with_other_package_version_is_stale(tmp_path: Path) -> None:
+    root = _task_root(tmp_path)
+    _write_evidence(
+        root,
+        "t1_spec_heavy",
+        _evidence_payload(root, "t1_spec_heavy", package_version=GOLDEN_JEV_PACKAGE_VERSION - 1),
+    )
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
+
+
+def test_evidence_with_other_packager_hash_is_stale(tmp_path: Path) -> None:
+    root = _task_root(tmp_path)
+    _write_evidence(
+        root, "t1_spec_heavy", _evidence_payload(root, "t1_spec_heavy", packager="0" * 64)
+    )
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
+
+
+def test_run_golden_jev_writes_package_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Yeni kanıt paket sürümü + packager parmak izi taşır ve sonraki okuma `ok` döner."""
+    root = _task_root(tmp_path)
+    starter = root / "tasks" / "t1_spec_heavy" / "starter"
+    starter.mkdir(parents=True)
+    (starter / "a.py").write_text("x = 1\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.py").write_text("x = 2\n", encoding="utf-8")
+
+    def fake_judge_run_blinded(root_, study_dir, run_id, task_id, blind_code, **kwargs):
+        patch = Path(study_dir) / "runs" / run_id / "capture" / "workspace.patch"
+        assert patch.is_file()
+        return JudgeResult(
+            run_id=run_id,
+            blind_code=blind_code,
+            judge_model="jev-1.14.0",
+            items=[],
+            complete=False,
+        )
+
+    monkeypatch.setattr("experiment.judge_run_blinded", fake_judge_run_blinded)
+    run_golden_jev(root, "t1_spec_heavy", starter, ws)
+
+    payload = json.loads(_golden_jev_evidence_path(root, "t1_spec_heavy").read_text(encoding="utf-8"))
+    assert payload["package_schema_version"] == GOLDEN_JEV_PACKAGE_VERSION
+    assert payload["packager_sha256"] == packager_sha256()
+    assert payload["package_chars"] > 0
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
 
 
 def test_gate_d_summary_prioritises_deterministic_failure() -> None:

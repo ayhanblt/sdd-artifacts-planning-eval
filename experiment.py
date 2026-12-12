@@ -7,6 +7,7 @@ import difflib
 import hashlib
 import importlib.metadata
 import importlib.util
+import inspect
 import json
 import random
 import shutil
@@ -393,7 +394,9 @@ def reports_root(root: Path) -> Path:
     path = root / REPORTS_DIR
     path.mkdir(parents=True, exist_ok=True)
     return path
-GOLDEN_JEV_SCHEMA_VERSION = 1
+GOLDEN_JEV_SCHEMA_VERSION = 2
+# Paketleme mantığı değişince eski kanıt otomatik geçersiz olsun: sürüm + kod parmak izi.
+GOLDEN_JEV_PACKAGE_VERSION = 2
 
 # Jev paketi: `specs/` benzeri girdiler değil, altın çözümün kendisi gider.
 # evalcore `_format_blind_state` paketi 76k karakterle ve dosya başına 8k ile sınırlar;
@@ -479,6 +482,15 @@ def build_jev_package(starter: Path, workspace: Path) -> str:
         parts.append("\n=== NOT INCLUDED (package budget) ===")
         parts.extend(omitted)
     return "\n".join(parts)
+
+def packager_sha256() -> str:
+    """Paketleme kodunun parmak izi; kod değişirse eski kanıt `stale` olur."""
+    h = hashlib.sha256()
+    for fn in (build_jev_package, _jev_excluded, _line_counts):
+        h.update(inspect.getsource(fn).encode("utf-8"))
+        h.update(b"\0")
+    return h.hexdigest()
+
 
 # Kapı D kuralı — PROTOCOL.md §4.2 (12 Aralık 2026, 2. revizyon).
 # score_fraction ve product_score için EŞİK YOK; ikisi de yalnız raporlanır.
@@ -576,7 +588,22 @@ def load_golden_jev_evidence(root: Path, task_id: str) -> dict[str, Any]:
         return {
             "status": "stale",
             "jev": None,
-            "reason": "kanıt biçimi eski (görev/rubrik sürümü yok)",
+            "reason": "kanıt biçimi eski (paket sürümü alanı yok; tarihsel kayıt korunur)",
+        }
+    if data.get("package_schema_version") != GOLDEN_JEV_PACKAGE_VERSION:
+        return {
+            "status": "stale",
+            "jev": None,
+            "reason": (
+                "paketleme sürümü değişmiş "
+                f"(kanıt: {data.get('package_schema_version')!r}, beklenen: {GOLDEN_JEV_PACKAGE_VERSION})"
+            ),
+        }
+    if data.get("packager_sha256") != packager_sha256():
+        return {
+            "status": "stale",
+            "jev": None,
+            "reason": "paketleme kodu değişmiş (packager parmak izi uyuşmuyor)",
         }
     current_task = task_fingerprint(root / "tasks" / task_id)
     current_rubric = rubric_fingerprint(root)
@@ -633,6 +660,10 @@ def run_golden_jev(
         return jev
     evidence = {
         "schema_version": GOLDEN_JEV_SCHEMA_VERSION,
+        "package_schema_version": GOLDEN_JEV_PACKAGE_VERSION,
+        "packager_sha256": packager_sha256(),
+        "package_chars": len(package),
+        "package_included_files": package.count("=== FILE: "),
         "task_id": task_id,
         "task_fingerprint": task_fingerprint(root / "tasks" / task_id),
         "rubric_sha256": rubric_fingerprint(root),
@@ -804,9 +835,14 @@ def validate_golden_solutions(
                 grade_res.gates.all_passed and all(c.passed for c in grade_res.checks)
             )
             evidence = load_golden_jev_evidence(root, tid)
+            evidence_source = "reused" if evidence["status"] == "ok" else "not_regenerated"
             if evidence["status"] != "ok" and with_jev:
                 run_golden_jev(root, tid, starter, ws, dry_run=dry_run_judge)
-                evidence = load_golden_jev_evidence(root, tid)
+                if dry_run_judge:
+                    evidence_source = "dry_run"
+                else:
+                    evidence = load_golden_jev_evidence(root, tid)
+                    evidence_source = "regenerated"
 
             jev = evidence.get("jev")
             jev_ok = False
@@ -833,6 +869,7 @@ def validate_golden_solutions(
                     "counts_toward_gate": counts_toward_gate,
                     "deterministic_tests_passed": deterministic_passed,
                     "jev_status": jev_status,
+                    "jev_evidence_source": evidence_source,
                     "jev_item_checks": jev_item_checks(jev),
                     "jev_evidence": {
                         "status": evidence.get("status"),
@@ -848,11 +885,16 @@ def validate_golden_solutions(
 
     summary = gate_d_summary(results)
     gate_results = [r for r in results if r.get("counts_toward_gate", True)]
+    sources = [str(r.get("jev_evidence_source", "unknown")) for r in results]
+    evidence_summary = {
+        key: sources.count(key) for key in ("reused", "regenerated", "dry_run", "not_regenerated")
+    }
     all_ok = bool(gate_results) and all(r.get("ok") for r in gate_results)
     return {
         "all_ok": all_ok,
         "gate_d_status": summary["status"],
         "gate_d_detail": summary["detail"],
+        "jev_evidence_summary": evidence_summary,
         "gate_d_rule": {
             "requires": "jev.complete + her kalemde value=pass + iki geçişte de choice=pass "
             "+ needs_human_review=false",
