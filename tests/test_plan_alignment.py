@@ -1449,3 +1449,30 @@ def test_blind_mapping_new_stable_id_gets_new_code(tmp_path: Path) -> None:
     assert mapping["CAL-t4-R0-opus-2"] == "abcd1234"
     new_code = mapping["CAL-t1-R0-opus-1"]
     assert len(new_code) == 8 and new_code != "abcd1234"
+
+
+def test_run_identities_are_consistent() -> None:
+    """Dizin adı == manifest.run_id == manifest.row.run_id == judge/scorecard run_id; legacy farklı."""
+    runs_dir = REPO_ROOT / "artifacts" / "calibration-v1" / "runs"
+    if not runs_dir.is_dir():
+        pytest.skip("koşu arşivi yok")
+    checked = 0
+    for run_dir in sorted(runs_dir.iterdir()):
+        manifest_path = run_dir / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        stable = run_dir.name
+        assert manifest["run_id"] == stable, f"{stable}: üst düzey run_id eski"
+        assert manifest["row"]["run_id"] == stable, f"{stable}: row.run_id eski"
+        legacy = manifest["row"].get("legacy_run_id")
+        if legacy is not None:
+            assert legacy != stable, f"{stable}: legacy_run_id stable ile aynı olmamalı"
+        for name in ("judge.json", "scorecard.json"):
+            path = run_dir / name
+            if path.is_file():
+                assert json.loads(path.read_text(encoding="utf-8"))["run_id"] == stable, (
+                    f"{stable}: {name} run_id uyuşmuyor"
+                )
+        checked += 1
+    assert checked >= 32
