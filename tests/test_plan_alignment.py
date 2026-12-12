@@ -27,6 +27,7 @@ from evalcore.schemas import (
 )
 
 from experiment import (
+    GATE_D_INFORMATIONAL_ITEMS,
     GATE_D_ITEM_PASSES_REQUIRED,
     GOLDEN_JEV_PACKAGE_VERSION,
     GOLDEN_JEV_SCHEMA_VERSION,
@@ -44,6 +45,7 @@ from experiment import (
     gate_d_summary,
     golden_jev_passed,
     is_gate_task,
+    jev_item_checks,
     load_golden_jev_evidence,
     load_study_spec,
     packager_sha256,
@@ -830,3 +832,65 @@ def test_blind_state_truncates_oversized_package(tmp_path: Path) -> None:
 
     small = _format_blind_state(prompt, "Y" * 20_000, deliv)
     assert "[patch truncated" not in small
+
+
+def test_informational_item_failure_does_not_block_gate() -> None:
+    """Bilgi amaçlı kalem `fail` olsa bile kapı geçer (kapıya girenler pass)."""
+    jev = _jev(
+        [
+            ("pass", False, _passes("pass", "pass")),
+            ("fail", False, _passes("fail", "fail")),  # item-1: bilgi amaçlı olacak
+        ]
+    )
+    # item-1'i bilgi amaçlı listeye sok: test, sabitin gerçek üyelerini kullanır
+    jev.items[1].item_id = next(iter(GATE_D_INFORMATIONAL_ITEMS))
+    assert golden_jev_passed(jev) is True
+
+
+def test_gate_item_failure_blocks_gate() -> None:
+    jev = _jev(
+        [
+            ("pass", False, _passes("pass", "pass")),
+            ("fail", False, _passes("fail", "fail")),
+        ]
+    )
+    # item-1 kapıya giren bir kalem (bilgi amaçlı listede değil)
+    jev.items[1].item_id = "t2_cli_json_backward_compat"
+    assert golden_jev_passed(jev) is False
+
+
+def test_informational_items_are_listed_in_checks() -> None:
+    """Rapor dökümü kalem bazında kapıya girip girmediğini ve gerekçeyi gösterir."""
+    informational_id = next(iter(GATE_D_INFORMATIONAL_ITEMS))
+    jev = _jev([("fail", False, _passes("fail", "fail")), ("pass", False, _passes("pass", "pass"))])
+    jev.items[0].item_id = informational_id
+    checks = jev_item_checks(jev)
+    info = next(c for c in checks if c["item_id"] == informational_id)
+    gate = next(c for c in checks if c["item_id"] != informational_id)
+    assert info["counts_toward_gate"] is False
+    assert info["informational_reason"] == GATE_D_INFORMATIONAL_ITEMS[informational_id]
+    assert gate["counts_toward_gate"] is True
+
+    # görev kapsam dışıysa tüm kalemleri bilgi amaçlı
+    scoped = jev_item_checks(jev, task_counts_toward_gate=False)
+    assert all(c["counts_toward_gate"] is False for c in scoped)
+    assert all("kapsam dışı" in (c["informational_reason"] or "") for c in scoped)
+
+
+def test_gate_item_count_is_four() -> None:
+    """Kapıya giren kalem sayısı 4: t1 x2 + t2 cli + t4 double-entry."""
+    from evalcore.judge import load_task_judge_items
+
+    gate_items: list[str] = []
+    for task_id in ("t1_spec_heavy", "t2_plan_heavy", "t4_handoff_ledger"):
+        items, _visuals = load_task_judge_items(REPO_ROOT, task_id)
+        gate_items.extend(
+            item["id"] for item in items if item["id"] not in GATE_D_INFORMATIONAL_ITEMS
+        )
+    assert len(gate_items) == 4
+    assert set(gate_items) == {
+        "t1_decimal_quantization_no_float",
+        "t1_clean_modular_boundaries",
+        "t2_cli_json_backward_compat",
+        "t4_double_entry_and_immutability",
+    }

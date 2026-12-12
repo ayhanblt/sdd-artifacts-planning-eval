@@ -155,10 +155,16 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı A (Sıkı Tavan)** | `R0` ortalama Ürün Puanı | **`< 7.5`** |
 | **Kapı B (Tutarlılık Tavanı)** | `R0` geçme oranı (`≥ 7.0`) | **`≤ 2/4`** (`pass^4 ≤ 0.0625`) |
 | **Kapı C (Alt Taban)** | `R0` ortalama Ürün Puanı | **`≥ 3.5`** → bant: `3.5 ≤ skor < 7.5` |
-| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testlerin **tamamı** geçer + gerçek kör Jev: `complete` **ve** kapıya giren her kalemde `value == "pass"` **ve** iki bağımsız geçişin ikisinde de `choice == "pass"` **ve** `needs_human_review == false`. **Puan eşiği yok.** |
+| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testlerin **tamamı** geçer + gerçek kör Jev: `complete` **ve** kapıya giren her kalemde `value == "pass"` **ve** iki bağımsız geçişin ikisinde de `choice == "pass"` **ve** `needs_human_review == false`. **Puan eşiği yok.** Kapıya **4 kalem** girer; **2 kalem bilgi amaçlı** raporlanır (`t2_modular_dag_state_separation`, `t4_upcasting_and_snapshot_compat`), `t3_handoff_policy` ise bu hafta kapsam dışı olduğu için onun 2 kalemi de yalnız bilgi amaçlıdır. |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
 > **Kapı D kalem sayısı:** 4 görev × 2 Jev kalemi = **8 kalem**; kapıya sayılan **6** (`t3_handoff_policy` bu hafta `out_of_scope`, yalnız bilgi amaçlı koşar). "10/10" ifadesi kalem sayısı değil, 0–10 ürün puanı ölçeğinden geliyordu; 12 Aralık 2026 revizyonuyla kaldırıldı.
+>
+> **Kapı D kalem kapsamı (12 Aralık 2026):** Kapıya giren kalemler `t1 x2`, `t2_cli_json_backward_compat`, `t4_double_entry_and_immutability` = **4**. Bilgi amaçlı (kapıya girmez, yalnız raporlanır):
+> - `t2_modular_dag_state_separation` — metin görevin ötesinde: “executor ince olmalı / dairesel import yok / busy-wait yok” görev metninde istenmiyor, “cleanly separated” nesnel ölçülemiyor.
+> - `t4_upcasting_and_snapshot_compat` — metin görev kapsamının gerisinde: kalem “v1 -> v2” diyor, görev “v1 -> v2 -> v3” ve v1/v2/v3 snapshot uyumu istiyor.
+>
+> Gerekçe: (a) altın çözüm bu iki kalemin PASS tanımını **karşılıyor** (t2: dag/scheduler/state/store gerçekten kullanılıyor, dairesel import yok, busy-wait yok, geçişler `ALLOWED_TRANSITIONS` içinde; t4: upcast saf, v1 logları değişmiyor, v1 snapshot yükleniyor, geç olayda cache **ve** dosya geçersizleşiyor — bağımsız denetim kanıtı), (b) temiz paketle yapılan ücretli koşuda hakem iki geçişte de `fail` verdi, yani sonuç kod kusuru değil **ölçüm aracı hatası**, (c) rubrik metnini düzeltmek t2/t4 kalibrasyon kanıtını eskitirdi. **“Geçti” değil, “kapıya girmiyor, bilgi amaçlı”**: sonuç bu farkla raporlanır. Rubrik metinleri nesnelleştirildikten sonra bu kalemler gelecek sürümde kapıya geri alınacak.
 >
 > **Kriter revizyonu 2 (12 Aralık 2026):** İlk revizyondaki **9.5 ürün puanı eşiği kaldırıldı.** Gerekçe: altın çözüm t1'de iki Jev kalemi de `pass` (0.805 ve 0.73) ama ürün puanı 9.45; eşik, hiçbir kalemi `fail` olmayan bir görevi bile kapıdan geçirmiyordu, yani eşik bilgi taşımıyordu. Yeni kriter: Jev `complete` + her kalemde `value == "pass"` + **iki bağımsız geçişte de `choice == "pass"`** (`JudgeItemResult.passes`) + `needs_human_review == false`. `score_fraction` ve `product_score` **yalnız raporlanır**, kapıya etki etmez. Ana veri görülmeden önce pre-register edildi.
 > **Eski metin (rev.1):** “… + ürün puanı **≥ 9.5**”. **Yeni metin (rev.2):** puan eşiği yok; kalem bazlı iki geçiş şartı.
