@@ -220,6 +220,25 @@ def _balanced_matrix(rows: list[MatrixRow], seed: int) -> list[MatrixRow]:
     return out
 
 
+def matrix_rows_for_study(root: Path, study_id: str) -> tuple[list[MatrixRow], str]:
+    """Koşulacak satırların TEK kaynağı: freeze varsa `lock.matrix` (stable ID), yoksa fallback.
+
+    evalcore `build_matrix` satırları seed ile karıştırıp pozisyonel ID veriyor; freeze ise
+    konumdan bağımsız stable ID yazıyor. İkisini karıştırmak aynı hücreleri ikinci kez koşturuyordu.
+    """
+    try:
+        lock = load_or_verify_freeze(root, study_id)
+    except FileNotFoundError:
+        lock = None
+    except ValueError as exc:
+        raise FrozenInputsDriftError(f"Freeze doğrulanamadı: {exc}") from exc
+    if lock is not None:
+        return list(lock.matrix), "frozen"
+    spec = load_study_spec(root)
+    rows = _balanced_matrix(build_matrix(root, study_id), int(spec["studies"][study_id]["seed"]))
+    return rows, "fallback"
+
+
 def _execute_and_evaluate_study(
     root: Path,
     study_id: str,
@@ -235,11 +254,17 @@ def _execute_and_evaluate_study(
     dry_run_judge: bool = False,
     purge_jev_cache: bool = False,
 ) -> list[ScoreCard]:
-    load_or_verify_freeze(root, study_id)
-    verify_extra_hashes(root, study_id)
+    rows, matrix_source = matrix_rows_for_study(root, study_id)
+    if matrix_source == "frozen":
+        verify_extra_hashes(root, study_id)
     sdir = study_dir(root, study_id)
-    spec = load_study_spec(root)
-    rows = _balanced_matrix(build_matrix(root, study_id), int(spec["studies"][study_id]["seed"]))
+    print(
+        f"[MATRIX] study={study_id} source={matrix_source} rows={len(rows)} "
+        f"(frozen stable ID'ler)"
+        if matrix_source == "frozen"
+        else f"[MATRIX] study={study_id} source=fallback rows={len(rows)} (freeze yok: build_matrix)",
+        flush=True,
+    )
     image = resolve_docker_image(root)
 
     providers = sorted(
@@ -273,13 +298,25 @@ def _execute_and_evaluate_study(
         retry_infra_errors=retry_infra_errors,
         run_fn=dispatch_run,
     )
-    lock = load_or_verify_freeze(root, study_id)
+    try:
+        lock = load_or_verify_freeze(root, study_id)
+        if matrix_source == "frozen":
+            rows = list(lock.matrix)
+        cli_versions = dict(lock.cli_versions or {})
+    except FileNotFoundError:
+        # freeze yok (fallback): sürüm bilgisini study runtime'ından al
+        runtime = (load_study_spec(root).get("runtime") or {})
+        cli_versions = dict(runtime.get("cli_versions") or {})
+        if runtime.get("claude_cli_version") and "claude" not in cli_versions:
+            cli_versions["claude"] = str(runtime["claude_cli_version"])
+        if runtime.get("codex_cli_version") and "codex" not in cli_versions:
+            cli_versions["codex"] = str(runtime["codex_cli_version"])
     scheduler.execute_matrix(
         root,
         study_id,
         rows,
-        cli_versions=lock.cli_versions,
-        claude_cli_version=lock.claude_cli_version,
+        cli_versions=cli_versions,
+        claude_cli_version=cli_versions.get("claude"),
     )
 
     grade_study(root, study_id)

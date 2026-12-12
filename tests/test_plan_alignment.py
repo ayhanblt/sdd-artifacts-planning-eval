@@ -52,6 +52,7 @@ from experiment import (
     judge_blinded_with_fresh_cache,
     load_golden_jev_evidence,
     load_study_spec,
+    matrix_rows_for_study,
     migrate_blind_mapping,
     package_blind_state,
     package_blind_state_detailed,
@@ -613,7 +614,10 @@ def test_run_path_rejects_drift_before_any_docker_or_model_call(
 
         return _inner
 
-    monkeypatch.setattr("experiment.load_or_verify_freeze", lambda *_a, **_k: None)
+    def _drift(*_a, **_k):
+        raise ValueError("Frozen inputs drifted (test)")
+
+    monkeypatch.setattr("experiment.load_or_verify_freeze", _drift)
     monkeypatch.setattr("experiment.resolve_docker_image", _boom("resolve_docker_image"))
     monkeypatch.setattr("experiment.ProviderScheduler", _boom("ProviderScheduler"))
 
@@ -1476,3 +1480,42 @@ def test_run_identities_are_consistent() -> None:
                 )
         checked += 1
     assert checked >= 32
+
+
+def test_matrix_source_uses_frozen_stable_ids(tmp_path: Path) -> None:
+    specs = tmp_path / "specs"; specs.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "specs/study.yaml", specs / "study.yaml")
+    try:
+        freeze_study_stable(tmp_path, "smoke-v1")
+    except RuntimeError as exc:
+        pytest.skip(f"Docker imajı yok: {exc}")
+
+    rows, source = matrix_rows_for_study(tmp_path, "smoke-v1")
+    assert source == "frozen"
+    expected = sorted(stable_run_id(r) for r in build_matrix(tmp_path, "smoke-v1"))
+    assert [r.run_id for r in rows] == expected
+    assert all(r.run_id.startswith("CAL-") and "t" in r.run_id for r in rows)
+
+
+def test_matrix_source_falls_back_without_freeze(tmp_path: Path) -> None:
+    specs = tmp_path / "specs"; specs.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "specs/study.yaml", specs / "study.yaml")
+    rows, source = matrix_rows_for_study(tmp_path, "smoke-v1")
+    assert source == "fallback"
+    assert {r.run_id for r in rows} == {f"CAL-{i:03d}" for i in range(1, 11)}, "fallback pozisyonel olmalı"
+
+
+def test_only_missing_opus_t1_rows_are_pending() -> None:
+    study = REPO_ROOT / "artifacts" / "calibration-v1"
+    lock_path = study / "freeze.lock.json"
+    if not lock_path.is_file():
+        pytest.skip("freeze.lock yok")
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    pending = [
+        r for r in lock["matrix"] if not (study / "runs" / r["run_id"] / "manifest.json").is_file()
+    ]
+    assert len(pending) == 4, f"beklenen 4, bulunan {len(pending)}"
+    assert {r["task_id"] for r in pending} == {"t1_spec_heavy"}
+    assert {r["model"] for r in pending} == {"claude-opus-5-5"}
+    assert {r["condition"] for r in pending} == {"R0"}
+    assert sorted(int(r["repeat"]) for r in pending) == [1, 2, 3, 4]
