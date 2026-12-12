@@ -790,3 +790,27 @@ def test_dry_run_judge_builds_package_without_writing_evidence(
     after = evidence_path.read_bytes() if evidence_path.is_file() else None
     assert after == before, "dry-run kanıt dosyasını değiştirmemeli"
     assert not evidence_path.exists(), "dry-run kanıt yazmamalı"
+
+
+def test_packager_hash_covers_constants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Packager parmak izi sabitleri de kapsar: sabit değişince kanıt `stale` olur."""
+    import experiment
+
+    root = _task_root(tmp_path)
+    _write_evidence(root, "t1_spec_heavy", _evidence_payload(root, "t1_spec_heavy"))
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
+    baseline = packager_sha256()
+
+    monkeypatch.setattr(experiment, "JEV_PACKAGE_MAX_CHARS", experiment.JEV_PACKAGE_MAX_CHARS - 1)
+    assert packager_sha256() != baseline, "bütçe sabiti hash'e girmiyor"
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
+
+    monkeypatch.undo()
+    assert packager_sha256() == baseline
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
+
+    # Dışlama listesi de parmak izine girer
+    reduced = experiment.JEV_PACKAGE_SKIP_DIRS - {".pytest_cache"}
+    monkeypatch.setattr(experiment, "JEV_PACKAGE_SKIP_DIRS", reduced)
+    assert packager_sha256() != baseline, "dışlama listesi hash'e girmiyor"
+    assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"

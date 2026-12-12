@@ -484,8 +484,16 @@ def build_jev_package(starter: Path, workspace: Path) -> str:
     return "\n".join(parts)
 
 def packager_sha256() -> str:
-    """Paketleme kodunun parmak izi; kod değişirse eski kanıt `stale` olur."""
+    """Paketleme kodunun + sabitlerinin parmak izi; değişirse eski kanıt `stale` olur."""
     h = hashlib.sha256()
+    # Sabitler de parmak izine girer: eşik/dışlama listesi değişirse kanıt bayatlar.
+    h.update(repr((
+        GOLDEN_JEV_PACKAGE_VERSION,
+        JEV_PACKAGE_MAX_CHARS,
+        tuple(sorted(JEV_PACKAGE_SKIP_DIRS)),
+        tuple(sorted(JEV_PACKAGE_SKIP_SUFFIXES)),
+    )).encode("utf-8"))
+    h.update(b"\0")
     for fn in (build_jev_package, _jev_excluded, _line_counts):
         h.update(inspect.getsource(fn).encode("utf-8"))
         h.update(b"\0")
