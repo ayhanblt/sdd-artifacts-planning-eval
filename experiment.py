@@ -394,23 +394,49 @@ def reports_root(root: Path) -> Path:
     return path
 GOLDEN_JEV_SCHEMA_VERSION = 1
 
-# Kapı D eşiği — PROTOCOL.md §4.2 (12 Aralık 2026 revizyonu). Tek yerde tanımlı.
-GATE_D_PRODUCT_SCORE_MIN = 9.5
+# Kapı D kuralı — PROTOCOL.md §4.2 (12 Aralık 2026, 2. revizyon).
+# score_fraction ve product_score için EŞİK YOK; ikisi de yalnız raporlanır.
+GATE_D_ITEM_PASSES_REQUIRED = 2
 
 
-def golden_jev_passed(jev: JudgeResult | None, product_score: float | None) -> bool:
-    """Kapı D kuralı: tam Jev + tüm kalemler `pass` + insan incelemesi gerekmiyor + puan ≥ eşik.
+def golden_jev_passed(jev: JudgeResult | None) -> bool:
+    """Kapı D kuralı: Jev tam + her kalemde iki bağımsız geçiş de `pass` + insan incelemesi yok.
 
-    Jev olasılıksal skor ürettiği için `score_fraction == 1.0` şartı **yoktur**
-    (PROTOCOL.md §4.2, 12 Aralık 2026 revizyonu).
+    Puan eşiği yoktur: Jev olasılıksal skor ürettiği için `score_fraction`/`product_score`
+    yalnız raporlanır (PROTOCOL.md §4.2, 12 Aralık 2026 revizyonu).
     """
-    if jev is None or product_score is None:
+    if jev is None or not jev.complete or not jev.items:
         return False
-    if not jev.complete or not jev.items:
-        return False
-    if any(item.value != "pass" or item.needs_human_review for item in jev.items):
-        return False
-    return float(product_score) >= GATE_D_PRODUCT_SCORE_MIN
+    for item in jev.items:
+        if item.value != "pass" or item.needs_human_review:
+            return False
+        choices = [str(p.choice).lower() for p in item.passes if p.choice]
+        if len(choices) < GATE_D_ITEM_PASSES_REQUIRED:
+            return False
+        if any(choice != "pass" for choice in choices):
+            return False
+    return True
+
+
+def jev_item_checks(jev: JudgeResult | None) -> list[dict[str, Any]]:
+    """Rapor için kalem bazlı denetim dökümü (geçiş sayısı, seçimler, insan incelemesi)."""
+    if jev is None:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in jev.items:
+        choices = [str(p.choice).lower() if p.choice else None for p in item.passes]
+        out.append(
+            {
+                "item_id": item.item_id,
+                "value": item.value,
+                "score_fraction": item.score_fraction,
+                "pass_choices": choices,
+                "needs_human_review": item.needs_human_review,
+                "both_passes_pass": len(choices) >= GATE_D_ITEM_PASSES_REQUIRED
+                and all(c == "pass" for c in choices),
+            }
+        )
+    return out
 
 
 def _sha256_file(path: Path) -> str:
@@ -696,7 +722,7 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
             if jev is not None:
                 card = compute_scorecard(dummy_manifest, grade_res, None, jev, rubric)
                 product_score = card.product_score
-                jev_ok = golden_jev_passed(jev, product_score)
+                jev_ok = golden_jev_passed(jev)
                 jev_status = "passed" if jev_ok else "failed"
             else:
                 jev_status = {
@@ -715,6 +741,7 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
                     "counts_toward_gate": counts_toward_gate,
                     "deterministic_tests_passed": deterministic_passed,
                     "jev_status": jev_status,
+                    "jev_item_checks": jev_item_checks(jev),
                     "jev_evidence": {
                         "status": evidence.get("status"),
                         "reason": evidence.get("reason"),
@@ -735,9 +762,10 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
         "gate_d_status": summary["status"],
         "gate_d_detail": summary["detail"],
         "gate_d_rule": {
-            "product_score_min": GATE_D_PRODUCT_SCORE_MIN,
-            "requires": "jev.complete + tüm kalemler pass + needs_human_review=false",
-            "score_fraction_1_0_not_required": True,
+            "requires": "jev.complete + her kalemde value=pass + iki geçişte de choice=pass "
+            "+ needs_human_review=false",
+            "score_thresholds": "none (score_fraction ve product_score yalnız raporlanır)",
+            "passes_required_per_item": GATE_D_ITEM_PASSES_REQUIRED,
         },
         "jev_evidence_dir": str(GOLDEN_JEV_SUBDIR),
         "freeze_blocker": (

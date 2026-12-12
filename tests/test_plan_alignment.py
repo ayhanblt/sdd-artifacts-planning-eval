@@ -16,10 +16,16 @@ import pytest
 import yaml
 from evalcore.config import build_matrix
 from evalcore.runner import collect_study_hashes, freeze_study, load_or_verify_freeze
-from evalcore.schemas import GateResults, JudgeItemResult, JudgeResult, ScoreCard
+from evalcore.schemas import (
+    GateResults,
+    JudgeItemResult,
+    JudgePassAnswer,
+    JudgeResult,
+    ScoreCard,
+)
 
 from experiment import (
-    GATE_D_PRODUCT_SCORE_MIN,
+    GATE_D_ITEM_PASSES_REQUIRED,
     REPO_ROOT,
     REPORTS_DIR,
     FrozenInputsDriftError,
@@ -518,7 +524,16 @@ def test_run_path_rejects_drift_before_any_docker_or_model_call(
     assert calls == [], f"kilit kırıkken çağrı yapıldı: {calls}"
 
 
-def _jev(items: list[tuple[str, bool]], *, complete: bool = True) -> JudgeResult:
+def _passes(*choices: str | None) -> list[JudgePassAnswer]:
+    return [
+        JudgePassAnswer(pass_number=i + 1, choice=c, confidence=0.8)
+        for i, c in enumerate(choices)
+    ]
+
+
+def _jev(
+    items: list[tuple[str, bool, list[JudgePassAnswer]]], *, complete: bool = True
+) -> JudgeResult:
     return JudgeResult(
         run_id="golden-test",
         blind_code="golden-test",
@@ -529,34 +544,46 @@ def _jev(items: list[tuple[str, bool]], *, complete: bool = True) -> JudgeResult
                 dimension="solution_performance_security",
                 question="q",
                 value=value,
-                score_fraction=None,
+                score_fraction=0.7,
                 needs_human_review=needs_human,
+                passes=passes,
             )
-            for i, (value, needs_human) in enumerate(items)
+            for i, (value, needs_human, passes) in enumerate(items)
         ],
         complete=complete,
     )
 
 
-def test_gate_d_threshold_constant_is_single_source() -> None:
-    assert GATE_D_PRODUCT_SCORE_MIN == 9.5
+def test_gate_d_requires_two_passes_per_item() -> None:
+    assert GATE_D_ITEM_PASSES_REQUIRED == 2
 
 
-def test_gate_d_passes_only_with_pass_items_and_score_floor() -> None:
-    jev = _jev([("pass", False), ("pass", False)])
-    assert golden_jev_passed(jev, 9.5) is True
-    assert golden_jev_passed(jev, 9.8) is True
-    assert golden_jev_passed(jev, 9.2) is False
-    assert golden_jev_passed(jev, None) is False
+def test_gate_d_passes_with_no_score_threshold() -> None:
+    """Puan eşiği yok: iki geçiş de pass ise düşük skor da geçer."""
+    jev = _jev([("pass", False, _passes("pass", "pass")), ("pass", False, _passes("pass", "pass"))])
+    assert golden_jev_passed(jev) is True
+    # score_fraction 0.7 olmasına rağmen geçiyor (eşik yok)
 
 
-def test_gate_d_fails_on_fail_partial_or_human_review() -> None:
-    assert golden_jev_passed(_jev([("pass", False), ("fail", False)]), 9.9) is False
-    assert golden_jev_passed(_jev([("pass", False), ("partial", False)]), 9.9) is False
-    assert golden_jev_passed(_jev([("pass", False), ("pass", True)]), 9.9) is False
+def test_gate_d_fails_when_any_item_is_not_pass() -> None:
+    assert golden_jev_passed(_jev([("pass", False, _passes("pass", "pass")), ("fail", False, _passes("pass", "fail"))])) is False
+    assert golden_jev_passed(_jev([("partial", False, _passes("partial", "pass"))])) is False
 
 
-def test_gate_d_fails_on_incomplete_or_empty_judging() -> None:
-    assert golden_jev_passed(_jev([("pass", False)], complete=False), 9.9) is False
-    assert golden_jev_passed(_jev([]), 9.9) is False
-    assert golden_jev_passed(None, 9.9) is False
+def test_gate_d_fails_when_a_pass_disagrees() -> None:
+    """İki bağımsız geçişten biri pass değilse kalem geçmez."""
+    assert golden_jev_passed(_jev([("pass", False, _passes("pass", "partial"))])) is False
+    assert golden_jev_passed(_jev([("pass", False, _passes("pass", "fail"))])) is False
+
+
+def test_gate_d_fails_when_single_pass_only() -> None:
+    """Tek geçiş kaydı varsa iki bağımsız geçiş kanıtlanmamıştır."""
+    assert golden_jev_passed(_jev([("pass", False, _passes("pass"))])) is False
+    assert golden_jev_passed(_jev([("pass", False, [])])) is False
+
+
+def test_gate_d_fails_on_human_review_or_incomplete_or_empty() -> None:
+    assert golden_jev_passed(_jev([("pass", True, _passes("pass", "pass"))])) is False
+    assert golden_jev_passed(_jev([("pass", False, _passes("pass", "pass"))], complete=False)) is False
+    assert golden_jev_passed(_jev([])) is False
+    assert golden_jev_passed(None) is False
