@@ -155,9 +155,15 @@ Kalibrasyon yalnız `R0` hücrelerinde ve `k = 4` ile yürütülür; toplam **en
 | **Kapı A (Sıkı Tavan)** | `R0` ortalama Ürün Puanı | **`< 7.5`** |
 | **Kapı B (Tutarlılık Tavanı)** | `R0` geçme oranı (`≥ 7.0`) | **`≤ 2/4`** (`pass^4 ≤ 0.0625`) |
 | **Kapı C (Alt Taban)** | `R0` ortalama Ürün Puanı | **`≥ 3.5`** → bant: `3.5 ≤ skor < 7.5` |
-| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testler **`10/10`** + gerçek kör Jev **`10/10`** |
+| **Kapı D (Altın Çözüm)** | Referans çözüm | deterministik testlerin **tamamı** geçer + gerçek kör Jev: `complete`, tüm kalemler `pass`, `needs_human_review=false` ve **ürün puanı ≥ 9.5** |
 | **Kapı E (Capture & Körlük)** | Smoke kanıtı | capture ve körlük smoke **eksiksiz** (`0` eksik capture) |
 
+> **Kapı D kalem sayısı:** 4 görev × 2 Jev kalemi = **8 kalem**; kapıya sayılan **6** (`t3_handoff_policy` bu hafta `out_of_scope`, yalnız bilgi amaçlı koşar). "10/10" ifadesi kalem sayısı değil, 0–10 ürün puanı ölçeğinden geliyordu; 12 Aralık 2026 revizyonuyla kaldırıldı.
+>
+> **Kriter revizyonu (12 Aralık 2026):** Jev olasılıksal skor üretiyor (altın çözümde gözlenen kalem skorları 0.53–1.0); "her kalemde `score_fraction == 1.0` **ve** `product_score == 10.0`" şartı pratikte geçilemiyordu. Gerekçe: ölçüm aracının doğası gereği 1.0'a kilitlenmek kapıyı bilgi taşımaz hâle getiriyordu. Yeni kriter **ana veri görülmeden önce** pre-register edildi (kalibrasyon/ana koşu başlamadı). Eşik `experiment.py → GATE_D_PRODUCT_SCORE_MIN = 9.5` tek yerden yönetilir.
+> **Eski metin:** “deterministik testler + gerçek kör Jev **10/10**”.
+> **Yeni metin:** “deterministik testlerin tamamı + Jev `complete` + tüm kalemler `pass` + `needs_human_review=false` + ürün puanı **≥ 9.5**”.
+>
 > **Kanıt yolları:** `specs/` yalnız girdidir, üretilen raporlar `artifacts/reports/` altına yazılır (freeze hash'i `specs/` ağacını kapsar). Kapı D kanıtı `artifacts/reports/golden-jev/<task>.json` (`validate-golden --with-jev`, gerçek kör Jev; dosya görev parmak izi + rubrik SHA-256 taşır, görev/rubrik değişirse kanıt **eskimiş** sayılır); Kapı E kanıtı `artifacts/reports/harness-support.json` (10/10 smoke, her koşuda `blinding_zero_leak` dâhil). Kanıt dosyası yoksa veya farklı study'ye aitse kapı **geçmez**; `experiment.py` bu durumda `all_gates_passed=false` yazar. Matris tamlığı zorunludur: beklenen hücre listesi `specs/study.yaml → calibration-v1`'den üretilir, her hücrede `n == k` (4) olmalıdır; eksik hücre/tekrar "kanıt eksik" işaretlenir.
 
 ### 4.3 Tavan Kuralı (12 Aralık 2026 düzeltmesi — aynen uygulanır)

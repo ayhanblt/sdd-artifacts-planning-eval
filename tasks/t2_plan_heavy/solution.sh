@@ -236,7 +236,21 @@ from workflow.events import make_event
 from workflow.models import StepDef, StepState, WorkflowResult
 from workflow.retry import run_with_retries
 from workflow.scheduler import evaluate_join_readiness, select_ready_steps
+from workflow.state import can_transition
 from workflow.store import CheckpointStore
+
+
+def _set_status(state: StepState, target: str) -> None:
+    """Tek durum geçiş kapısı; `workflow.state` kurallarına uymayan geçişte hata verir.
+
+    Görev metni geçersiz geçiş davranışını belirtmediği için en küçük ve test edilebilir
+    davranış seçildi: fail-fast (`ValueError`). Geçerli akışta tüm geçişler kurallara uyar.
+    """
+    if not can_transition(state.status, target):
+        raise ValueError(
+            f"Invalid state transition '{state.status}' -> '{target}' for step '{state.id}'"
+        )
+    state.status = target
 
 
 def _invoke_step_fn(fn: Callable[..., Any], outputs: dict[str, Any], cancel_event: threading.Event | None) -> Any:
@@ -316,7 +330,7 @@ class WorkflowRunner:
                     abort_new = True
                     for sid, st in states.items():
                         if st.status == "pending":
-                            st.status = "cancelled"
+                            _set_status(st, "cancelled")
                             events.append(make_event("step_cancelled", sid, "cancel_event"))
 
                 if not abort_new:
@@ -329,11 +343,11 @@ class WorkflowRunner:
                                 continue
                             jres = evaluate_join_readiness(s, statuses)
                             if jres == "cancel":
-                                states[sid].status = "cancelled"
+                                _set_status(states[sid], "cancelled")
                                 events.append(make_event("step_cancelled", sid, "join_policy"))
                                 progressed = True
                             elif jres == "skip":
-                                states[sid].status = "skipped"
+                                _set_status(states[sid], "skipped")
                                 events.append(make_event("step_skipped", sid, "join_policy"))
                                 progressed = True
 
@@ -347,12 +361,12 @@ class WorkflowRunner:
                     for s in ready:
                         sid = s.id
                         if s.when is not None and not s.when(dict(outputs)):
-                            states[sid].status = "skipped"
+                            _set_status(states[sid], "skipped")
                             events.append(make_event("step_skipped", sid, "when_false"))
                             self._save_ckpt(store, run_id, states, completion_order, events)
                             continue
                         fn = s.fn or hmap.get(s.action) or (lambda _out, act=s.action: {"action": act, "ok": True})
-                        states[sid].status = "running"
+                        _set_status(states[sid], "running")
                         self._save_ckpt(store, run_id, states, completion_order, events)
                         out_snap = dict(outputs)
                         fut = pool.submit(
@@ -381,20 +395,20 @@ class WorkflowRunner:
                     ok, attempts, out, err = fut.result()
                     states[sid].attempts += attempts
                     if ok:
-                        states[sid].status = "completed"
+                        _set_status(states[sid], "completed")
                         states[sid].output = out
                         outputs[sid] = out
                         completion_order.append(sid)
                         events.append(make_event("step_completed", sid))
                     else:
-                        states[sid].status = "failed"
+                        _set_status(states[sid], "failed")
                         states[sid].error = err
                         events.append(make_event("step_failed", sid, err or ""))
                         if self.cancel_on_failure:
                             abort_new = True
                             for dsid in sorted(downstream_dependents(step_map, sid)):
                                 if states[dsid].status == "pending":
-                                    states[dsid].status = "cancelled"
+                                    _set_status(states[dsid], "cancelled")
                                     events.append(make_event("step_cancelled", dsid, f"upstream:{sid}"))
                     self._save_ckpt(store, run_id, states, completion_order, events)
 
@@ -404,10 +418,10 @@ class WorkflowRunner:
                 if states[csid].status == "completed" and cstep.compensate is not None:
                     try:
                         cstep.compensate()
-                        states[csid].status = "compensated"
+                        _set_status(states[csid], "compensated")
                         events.append(make_event("step_compensated", csid))
                     except Exception as exc:  # noqa: BLE001
-                        states[csid].status = "compensation_failed"
+                        _set_status(states[csid], "compensation_failed")
                         states[csid].error = f"{type(exc).__name__}: {exc}"
                         events.append(make_event("step_compensation_failed", csid, str(exc)))
             self._save_ckpt(store, run_id, states, completion_order, events)

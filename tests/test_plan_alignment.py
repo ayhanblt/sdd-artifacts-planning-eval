@@ -16,9 +16,10 @@ import pytest
 import yaml
 from evalcore.config import build_matrix
 from evalcore.runner import collect_study_hashes, freeze_study, load_or_verify_freeze
-from evalcore.schemas import GateResults, ScoreCard
+from evalcore.schemas import GateResults, JudgeItemResult, JudgeResult, ScoreCard
 
 from experiment import (
+    GATE_D_PRODUCT_SCORE_MIN,
     REPO_ROOT,
     REPORTS_DIR,
     FrozenInputsDriftError,
@@ -29,6 +30,7 @@ from experiment import (
     collect_extra_hashes,
     collect_gate_e_evidence,
     gate_d_summary,
+    golden_jev_passed,
     is_gate_task,
     load_golden_jev_evidence,
     load_study_spec,
@@ -514,3 +516,47 @@ def test_run_path_rejects_drift_before_any_docker_or_model_call(
         _execute_and_evaluate_study(repo, "smoke-v1")
 
     assert calls == [], f"kilit kırıkken çağrı yapıldı: {calls}"
+
+
+def _jev(items: list[tuple[str, bool]], *, complete: bool = True) -> JudgeResult:
+    return JudgeResult(
+        run_id="golden-test",
+        blind_code="golden-test",
+        judge_model="jev-1.14.0",
+        items=[
+            JudgeItemResult(
+                item_id=f"item-{i}",
+                dimension="solution_performance_security",
+                question="q",
+                value=value,
+                score_fraction=None,
+                needs_human_review=needs_human,
+            )
+            for i, (value, needs_human) in enumerate(items)
+        ],
+        complete=complete,
+    )
+
+
+def test_gate_d_threshold_constant_is_single_source() -> None:
+    assert GATE_D_PRODUCT_SCORE_MIN == 9.5
+
+
+def test_gate_d_passes_only_with_pass_items_and_score_floor() -> None:
+    jev = _jev([("pass", False), ("pass", False)])
+    assert golden_jev_passed(jev, 9.5) is True
+    assert golden_jev_passed(jev, 9.8) is True
+    assert golden_jev_passed(jev, 9.2) is False
+    assert golden_jev_passed(jev, None) is False
+
+
+def test_gate_d_fails_on_fail_partial_or_human_review() -> None:
+    assert golden_jev_passed(_jev([("pass", False), ("fail", False)]), 9.9) is False
+    assert golden_jev_passed(_jev([("pass", False), ("partial", False)]), 9.9) is False
+    assert golden_jev_passed(_jev([("pass", False), ("pass", True)]), 9.9) is False
+
+
+def test_gate_d_fails_on_incomplete_or_empty_judging() -> None:
+    assert golden_jev_passed(_jev([("pass", False)], complete=False), 9.9) is False
+    assert golden_jev_passed(_jev([]), 9.9) is False
+    assert golden_jev_passed(None, 9.9) is False

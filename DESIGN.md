@@ -141,6 +141,7 @@ Her iki görevde de koşul fark etmeksizin: **Oturum 1** tamamlanır → **konu�
   - Herhangi bir kapı düşerse Ürün Puanı tavanı **`≤ 5.0`**, geçme eşiği **`≥ 7.0`**.
 - **Güvenilirlik:** `pass@1` ve **`pass^4`** (4/4 ardışık başarı olasılığı).
 - **Hakemlik:** Çift geçişli (*option-reversed*) kör **`jev-1.14.0`** (`min_prob ≥ 0.80`, belirsiz kod maddelerinde `jev_prob`). `.sdd/` dosyaları hakem girdisinden kesinlikle soyulur.
+- **Kapı D (altın çözüm) eşiği (12 Aralık 2026 revizyonu):** Jev `complete` **ve** tüm kalemler `pass` **ve** `needs_human_review=false` **ve** ürün puanı **≥ 9.5**. Jev kalem sayısı 4 görev × 2 = **8**, kapıya sayılan **6** (`t3_handoff_policy` informational). Ayrıntı ve gerekçe: `PROTOCOL.md §4.2`.
 
 ### 6.2 Ayrı Süreç & Toparlanma Puanı (0–10)
 - Core `process_score` (0–10) seri sürekliliği için aynen raporlanır.

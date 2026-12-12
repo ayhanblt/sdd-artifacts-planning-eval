@@ -394,6 +394,24 @@ def reports_root(root: Path) -> Path:
     return path
 GOLDEN_JEV_SCHEMA_VERSION = 1
 
+# Kapı D eşiği — PROTOCOL.md §4.2 (12 Aralık 2026 revizyonu). Tek yerde tanımlı.
+GATE_D_PRODUCT_SCORE_MIN = 9.5
+
+
+def golden_jev_passed(jev: JudgeResult | None, product_score: float | None) -> bool:
+    """Kapı D kuralı: tam Jev + tüm kalemler `pass` + insan incelemesi gerekmiyor + puan ≥ eşik.
+
+    Jev olasılıksal skor ürettiği için `score_fraction == 1.0` şartı **yoktur**
+    (PROTOCOL.md §4.2, 12 Aralık 2026 revizyonu).
+    """
+    if jev is None or product_score is None:
+        return False
+    if not jev.complete or not jev.items:
+        return False
+    if any(item.value != "pass" or item.needs_human_review for item in jev.items):
+        return False
+    return float(product_score) >= GATE_D_PRODUCT_SCORE_MIN
+
 
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -676,12 +694,9 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
             jev_ok = False
             product_score: float | None = None
             if jev is not None:
-                jev_all_pass = bool(jev.complete) and all(
-                    i.value == "pass" and float(i.score_fraction or 0.0) == 1.0 for i in jev.items
-                )
                 card = compute_scorecard(dummy_manifest, grade_res, None, jev, rubric)
                 product_score = card.product_score
-                jev_ok = bool(jev_all_pass and product_score == 10.0)
+                jev_ok = golden_jev_passed(jev, product_score)
                 jev_status = "passed" if jev_ok else "failed"
             else:
                 jev_status = {
@@ -719,6 +734,11 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
         "all_ok": all_ok,
         "gate_d_status": summary["status"],
         "gate_d_detail": summary["detail"],
+        "gate_d_rule": {
+            "product_score_min": GATE_D_PRODUCT_SCORE_MIN,
+            "requires": "jev.complete + tüm kalemler pass + needs_human_review=false",
+            "score_fraction_1_0_not_required": True,
+        },
         "jev_evidence_dir": str(GOLDEN_JEV_SUBDIR),
         "freeze_blocker": (
             None

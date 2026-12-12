@@ -1,6 +1,99 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cat <<'EOF' > src/ledger/snapshots.py
+"""Snapshot persistence with chained v1 -> v2 -> v3 upcasting and invalidation."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 3
+DEFAULT_CURRENCY = "USD"
+
+
+class SnapshotStore:
+    def save_snapshot(
+        self,
+        path: Path,
+        sequence_id: int,
+        balances: dict[str, Decimal],
+        effective_at: datetime | None = None,
+        schema_version: int = SCHEMA_VERSION,
+        currency: str = DEFAULT_CURRENCY,
+        balances_by_currency: dict[str, dict[str, Decimal]] | None = None,
+    ) -> dict[str, Any]:
+        per_cur: dict[str, dict[str, str]] = {
+            aid: {cur: str(v) for cur, v in sorted(cur_map.items())}
+            for aid, cur_map in (balances_by_currency or {}).items()
+        }
+        if not per_cur:
+            per_cur = {aid: {currency: str(v)} for aid, v in sorted(balances.items())}
+        payload: dict[str, Any] = {
+            "schema_version": schema_version,
+            "sequence_id": sequence_id,
+            "currency": currency,
+            "balances": {k: str(v) for k, v in sorted(balances.items())},
+            "balances_by_currency": per_cur,
+        }
+        if effective_at is not None:
+            payload["effective_at"] = effective_at.isoformat()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        return payload
+
+    @staticmethod
+    def upcast_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
+        """v1 -> v2 -> v3 zinciri; eksik alanlar varsayılanla doldurulur."""
+        data = dict(raw)
+        if int(data.get("schema_version") or 1) < 2:
+            data["schema_version"] = 2
+            data.setdefault("currency", DEFAULT_CURRENCY)
+        if int(data.get("schema_version") or 2) < 3:
+            cur = str(data.get("currency") or DEFAULT_CURRENCY)
+            data["balances_by_currency"] = {
+                aid: {cur: str(v)} for aid, v in (data.get("balances") or {}).items()
+            }
+            data["schema_version"] = 3
+        return data
+
+    def load_snapshot(self, path: Path) -> dict[str, Any]:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        data = self.upcast_snapshot(raw)
+        data["balances"] = {k: Decimal(v) for k, v in (data.get("balances") or {}).items()}
+        data["balances_by_currency"] = {
+            aid: {cur: Decimal(v) for cur, v in cur_map.items()}
+            for aid, cur_map in (data.get("balances_by_currency") or {}).items()
+        }
+        data.setdefault("effective_at", None)
+        return data
+
+    def invalidate_since(self, directory: Path | None, effective_at: datetime) -> list[Path]:
+        """`effective_at >= effective_at` olan snapshot dosyalarını siler (yeniden üretilebilir)."""
+        removed: list[Path] = []
+        if directory is None:
+            return removed
+        base = Path(directory)
+        if not base.is_dir():
+            return removed
+        for snap in sorted(base.glob("*.json")):
+            try:
+                meta = json.loads(snap.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            stamp = meta.get("effective_at")
+            if not stamp:
+                continue
+            if datetime.fromisoformat(str(stamp)) >= effective_at:
+                snap.unlink()
+                removed.append(snap)
+        return removed
+EOF
+
 cat <<'EOF' > src/ledger/events.py
 """Event serialization and chained upcasting helpers (v1 -> v2 -> v3)."""
 
@@ -96,6 +189,7 @@ import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from ledger.accounts import AccountRegistry, signed_delta
@@ -143,10 +237,12 @@ class LedgerEngine:
         accounts: list[Account] | None = None,
         store: EventStore | None = None,
         snapshots: SnapshotStore | None = None,
+        snapshot_dir: Path | None = None,
     ) -> None:
         self.accounts = AccountRegistry(accounts)
         self.store = store or EventStore()
         self.snapshots = snapshots or SnapshotStore()
+        self.snapshot_dir = Path(snapshot_dir) if snapshot_dir is not None else None
         self._seq = 0
         self._cached_snapshot: tuple[datetime, dict[str, Decimal]] | None = None
         self._closed_through: datetime | None = None
@@ -160,6 +256,8 @@ class LedgerEngine:
     def close_period(self, through: datetime) -> None:
         if self._closed_through is None or through > self._closed_through:
             self._closed_through = through
+            if self.snapshot_dir is not None:
+                self.snapshot_now(effective_at=through)
 
     def _check_period(self, effective_at: datetime, *, adjusting_entry: bool = False) -> None:
         if self._closed_through is not None and effective_at <= self._closed_through and not adjusting_entry:
@@ -209,6 +307,47 @@ class LedgerEngine:
     def _invalidate_if_needed(self, eff: datetime) -> None:
         if self._cached_snapshot is not None and eff <= self._cached_snapshot[0]:
             self._cached_snapshot = None
+        self.snapshots.invalidate_since(self.snapshot_dir, eff)
+
+    def snapshot_now(
+        self, path: Path | None = None, effective_at: datetime | None = None
+    ) -> dict[str, Any]:
+        """Bakiyeleri v3 snapshot olarak yazar ve geri okur (`snapshot_dir` yoksa `path` zorunlu)."""
+        eff = effective_at or datetime.now(UTC)
+        by_cur = self.replay_balances_by_currency(as_of=eff)
+        flat = {aid: sum(m.values(), Decimal("0")) for aid, m in by_cur.items()}
+        target = path
+        if target is None:
+            if self.snapshot_dir is None:
+                raise ValueError("snapshot_now için path veya snapshot_dir gerekli.")
+            target = self.snapshot_dir / f"seq-{self._seq:06d}.json"
+        self.snapshots.save_snapshot(
+            target,
+            self._seq,
+            flat,
+            effective_at=eff,
+            schema_version=3,
+            balances_by_currency=by_cur,
+        )
+        return self.load_checkpoint(target)
+
+    def load_checkpoint(self, path: Path, *, verify: bool = True) -> dict[str, Any]:
+        """v1/v2/v3 snapshot yükler; `verify` ise replay bakiyeleriyle karşılaştırır."""
+        snap = self.snapshots.load_snapshot(path)
+        stamp = snap.get("effective_at")
+        if verify and stamp:
+            eff = datetime.fromisoformat(str(stamp))
+            replay = self.replay_balances_by_currency(as_of=eff)
+            for aid, cur_map in (snap.get("balances_by_currency") or {}).items():
+                for cur, val in cur_map.items():
+                    if replay.get(aid, {}).get(cur, Decimal("0")) != val:
+                        raise ValueError(f"Snapshot mismatch for '{aid}' ({cur}) at {stamp}")
+            flat = {
+                aid: sum(m.values(), Decimal("0"))
+                for aid, m in (snap.get("balances_by_currency") or {}).items()
+            }
+            self._cached_snapshot = (eff, flat)
+        return snap
 
     def _next_hash_pair(
         self,
