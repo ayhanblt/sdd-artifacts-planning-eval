@@ -32,7 +32,6 @@ from experiment import (
     GATE_D_ITEM_PASSES_REQUIRED,
     GOLDEN_JEV_PACKAGE_VERSION,
     GOLDEN_JEV_SCHEMA_VERSION,
-    JEV_PACKAGE_MAX_CHARS,
     REPO_ROOT,
     REPORTS_DIR,
     FrozenInputsDriftError,
@@ -52,6 +51,7 @@ from experiment import (
     judge_blinded_with_fresh_cache,
     load_golden_jev_evidence,
     load_study_spec,
+    package_blind_state,
     packager_sha256,
     rubric_fingerprint,
     run_golden_jev,
@@ -60,6 +60,7 @@ from experiment import (
     write_extra_hashes,
     write_harness_support_report,
 )
+from probes.jev_package import JEV_PACKAGE_MAX_CHARS, JEV_PACKAGE_SKIP_DIRS
 
 ACTIVE_FILES = (
     "DESIGN.md",
@@ -378,7 +379,7 @@ def test_run_golden_jev_writes_package_version(tmp_path: Path, monkeypatch: pyte
             complete=False,
         )
 
-    monkeypatch.setattr("experiment.judge_run_blinded", fake_judge_run_blinded)
+    monkeypatch.setattr("experiment.judge_state_packaged", fake_judge_run_blinded)
     run_golden_jev(root, "t1_spec_heavy", starter, ws)
 
     payload = json.loads(_golden_jev_evidence_path(root, "t1_spec_heavy").read_text(encoding="utf-8"))
@@ -781,7 +782,7 @@ def test_dry_run_judge_builds_package_without_writing_evidence(
             complete=False,
         )
 
-    monkeypatch.setattr("experiment.judge_run_blinded", fake_judge_run_blinded)
+    monkeypatch.setattr("experiment.judge_state_packaged", fake_judge_run_blinded)
 
     # GERÇEK artifacts dizinine dokunmamak için geçici kök kullanılır
     tmp_root = _task_root(tmp_path / "root", "t2_plan_heavy")
@@ -800,14 +801,13 @@ def test_dry_run_judge_builds_package_without_writing_evidence(
 
 def test_packager_hash_covers_constants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Packager parmak izi sabitleri de kapsar: sabit değişince kanıt `stale` olur."""
-    import experiment
 
     root = _task_root(tmp_path)
     _write_evidence(root, "t1_spec_heavy", _evidence_payload(root, "t1_spec_heavy"))
     assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
     baseline = packager_sha256()
 
-    monkeypatch.setattr(experiment, "JEV_PACKAGE_MAX_CHARS", experiment.JEV_PACKAGE_MAX_CHARS - 1)
+    monkeypatch.setattr("probes.jev_package.JEV_PACKAGE_MAX_CHARS", JEV_PACKAGE_MAX_CHARS - 1)
     assert packager_sha256() != baseline, "bütçe sabiti hash'e girmiyor"
     assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
 
@@ -816,8 +816,8 @@ def test_packager_hash_covers_constants(tmp_path: Path, monkeypatch: pytest.Monk
     assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "ok"
 
     # Dışlama listesi de parmak izine girer
-    reduced = experiment.JEV_PACKAGE_SKIP_DIRS - {".pytest_cache"}
-    monkeypatch.setattr(experiment, "JEV_PACKAGE_SKIP_DIRS", reduced)
+    reduced = JEV_PACKAGE_SKIP_DIRS - {".pytest_cache"}
+    monkeypatch.setattr("probes.jev_package.JEV_PACKAGE_SKIP_DIRS", reduced)
     assert packager_sha256() != baseline, "dışlama listesi hash'e girmiyor"
     assert load_golden_jev_evidence(root, "t1_spec_heavy")["status"] == "stale"
 
@@ -906,8 +906,9 @@ def _judge_fixture(tmp_path: Path, patch_text: str = "pkg-A") -> tuple[Path, Pat
     (root / "tasks" / "t1_spec_heavy" / "prompt.md").write_text("görev", encoding="utf-8")
     run_dir = root / "study" / "runs" / "R1"
     (run_dir / "capture").mkdir(parents=True)
-    (run_dir / "deliverables").mkdir(parents=True)
-    (run_dir / "capture" / "workspace.patch").write_text(patch_text, encoding="utf-8")
+    (run_dir / "deliverables" / "src").mkdir(parents=True)
+    # kör paket, arşiv workspace'inden kurulur (deliverables / workspace_final)
+    (run_dir / "deliverables" / "src" / "a.py").write_text(patch_text, encoding="utf-8")
     return root, run_dir
 
 
@@ -916,7 +917,9 @@ def _fake_judge(calls: list[str], existed: list[bool]):
         cache = jev_cache_dir(study)
         calls.append(blind_code)
         existed.append((cache / f"{blind_code}.pass1.response.json").is_file())
-        state_text, _ = build_clean_blind_state(root_, task_id, study / "runs" / run_id)
+        state_text = kwargs.get("state_text") or build_clean_blind_state(
+            root_, task_id, study / "runs" / run_id
+        )[0]
         for pass_no in (1, 2):
             (cache / f"{blind_code}.pass{pass_no}.request.json").write_text(
                 json.dumps({"model": "jev-1.14.0", "state": state_text, "questions": {}}),
@@ -936,7 +939,7 @@ def test_jev_cache_same_package_is_reused(tmp_path: Path, monkeypatch: pytest.Mo
     root, _run = _judge_fixture(tmp_path)
     calls: list[str] = []
     existed: list[bool] = []
-    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    monkeypatch.setattr("experiment.judge_state_packaged", _fake_judge(calls, existed))
 
     _first, info1 = judge_blinded_with_fresh_cache(
         root, root / "study", "R1", "t1_spec_heavy", "CODE"
@@ -957,11 +960,11 @@ def test_jev_cache_changed_package_invalidates_old_response(
     root, run = _judge_fixture(tmp_path)
     calls: list[str] = []
     existed: list[bool] = []
-    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    monkeypatch.setattr("experiment.judge_state_packaged", _fake_judge(calls, existed))
 
     judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
     # paket değişti (yeni çıktı)
-    (run / "capture" / "workspace.patch").write_text("pkg-B farklı içerik", encoding="utf-8")
+    (run / "deliverables" / "src" / "a.py").write_text("pkg-B farklı içerik", encoding="utf-8")
 
     _result, info = judge_blinded_with_fresh_cache(
         root, root / "study", "R1", "t1_spec_heavy", "CODE"
@@ -982,7 +985,7 @@ def test_jev_cache_older_response_than_request_is_invalidated(
     root, _run = _judge_fixture(tmp_path)
     calls: list[str] = []
     existed: list[bool] = []
-    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    monkeypatch.setattr("experiment.judge_state_packaged", _fake_judge(calls, existed))
     judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
 
     cache = jev_cache_dir(root / "study")
@@ -1002,7 +1005,7 @@ def test_jev_cache_purge_flag_removes_responses(
     root, _run = _judge_fixture(tmp_path)
     calls: list[str] = []
     existed: list[bool] = []
-    monkeypatch.setattr("experiment.judge_run_blinded", _fake_judge(calls, existed))
+    monkeypatch.setattr("experiment.judge_state_packaged", _fake_judge(calls, existed))
     judge_blinded_with_fresh_cache(root, root / "study", "R1", "t1_spec_heavy", "CODE")
 
     _result, info = judge_blinded_with_fresh_cache(
@@ -1023,3 +1026,29 @@ def test_purge_flag_is_wired_in_cli() -> None:
         check=False,
     ).stdout
     assert "--purge-jev-cache" in out
+
+
+@pytest.mark.parametrize(
+    ("run_id", "task_id", "full_file"),
+    [
+        ("CAL-003", "t2_plan_heavy", "src/workflow/executor.py"),
+        ("CAL-001", "t4_handoff_ledger", "src/ledger/engine.py"),
+    ],
+)
+def test_archived_run_state_is_untruncated(run_id: str, task_id: str, full_file: str) -> None:
+    """Gerçek bir kalibrasyon koşusunun arşiv workspace'i kesmesiz state üretmeli."""
+    run_dir = REPO_ROOT / "artifacts" / "calibration-v1" / "runs" / run_id
+    workspace = run_dir / "workspace_final"
+    if not workspace.is_dir():
+        pytest.skip(f"arşiv yok: {run_id}")
+
+    state = package_blind_state(REPO_ROOT, task_id, run_dir)
+
+    for marker in ("[patch truncated", "[deliverable truncated", "[state truncated"):
+        assert marker not in state, f"{run_id}: {marker} hâlâ var"
+    assert ".pytest_cache" not in state
+    assert "__pycache__" not in state
+    assert len(state) < 76_000, "evalcore state sınırına dayandı"
+
+    full_text = (workspace / full_file).read_text(encoding="utf-8")
+    assert full_text.strip() in state, f"{run_id}: {full_file} tam olarak pakette yok"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import difflib
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -50,8 +49,11 @@ from injectors.sdd_protocol import SddProtocolInjector
 from probes.blinding_filter import (
     BlindingBreachError,
     build_clean_blind_state,
-    judge_run_blinded,
+    compose_blind_state,
+    judge_state_packaged,
+    package_blind_state,
 )
+from probes.jev_package import build_jev_package
 from probes.sdd_probe import SddProbeAnalyzer
 from runners.hybrid_handoff import HybridHandoffRunner
 from runners.multi_phase import MultiPhaseRunner, run_regime_a_with_sdd_archive
@@ -400,103 +402,21 @@ GOLDEN_JEV_SCHEMA_VERSION = 2
 # Paketleme mantığı değişince eski kanıt otomatik geçersiz olsun: sürüm + kod parmak izi.
 GOLDEN_JEV_PACKAGE_VERSION = 2
 
-# Jev paketi: `specs/` benzeri girdiler değil, altın çözümün kendisi gider.
-# evalcore `_format_blind_state` paketi 76k karakterle ve dosya başına 8k ile sınırlar;
-# bu yüzden paket burada kendimiz kurulur: çöp (pytest cache, __pycache__, .pyc) dışlanır,
-# büyük dosya tek başına 8k'da kesilmesin diye tam içerik "file bundle" olarak verilir.
-JEV_PACKAGE_MAX_CHARS = 34_000
-JEV_PACKAGE_SKIP_DIRS = frozenset(
-    {
-        ".git",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".venv",
-        "venv",
-        "node_modules",
-        ".tox",
-        "htmlcov",
-        ".coverage",
-    }
-)
-JEV_PACKAGE_SKIP_SUFFIXES = frozenset({".pyc", ".pyo", ".so", ".dylib", ".bin"})
-
-
-def _jev_excluded(rel: Path) -> bool:
-    """Jev paketine girmeyecek dosya mı (önbellek/çöp)?"""
-    if any(part in JEV_PACKAGE_SKIP_DIRS for part in rel.parts):
-        return True
-    return rel.suffix.lower() in JEV_PACKAGE_SKIP_SUFFIXES or rel.name == ".DS_Store"
-
-
-def _line_counts(old: str, new: str) -> tuple[int, int]:
-    adds = dels = 0
-    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), n=0, lineterm=""):
-        if line.startswith(("+++", "---")):
-            continue
-        if line.startswith("+"):
-            adds += 1
-        elif line.startswith("-"):
-            dels += 1
-    return adds, dels
-
-
-def build_jev_package(starter: Path, workspace: Path) -> str:
-    """Jev'e giden paketi kurar: değişiklik özeti + tam dosya içerikleri (çöp hariç).
-
-    Neden git diff değil: evalcore paketi 36k patch + dosya başına 8k ile kesiyor; 8k'dan
-    büyük executor.py/engine.py yarıda kalıp mimari kablolama kanıtı hakeme ulaşmıyordu.
-    Tam içerik + kısa özet, 34k sınırı içinde kalır ve hiçbir kesme işareti üretmez.
-    """
-    entries: list[tuple[Path, str, int, int]] = []
-    for path in sorted(workspace.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(workspace)
-        if _jev_excluded(rel):
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            continue
-        old_path = starter / rel
-        old = old_path.read_text(encoding="utf-8") if old_path.is_file() else ""
-        adds, dels = _line_counts(old, text)
-        entries.append((rel, text, adds, dels))
-
-    # Testler en sona: kaynak modüller rubric kalemlerine daha yakın.
-    entries.sort(key=lambda item: (item[0].parts[0] == "tests", str(item[0])))
-
-    summary = ["=== CHANGE SUMMARY ==="]
-    summary.extend(f"{rel}: +{adds}/-{dels}" for rel, _, adds, dels in entries)
-    parts = summary
-    used = len("\n".join(parts))
-    omitted: list[str] = []
-    for rel, text, _, _ in entries:
-        block = f"\n=== FILE: {rel} ===\n{text}"
-        if used + len(block) > JEV_PACKAGE_MAX_CHARS:
-            omitted.append(str(rel))
-            continue
-        parts.append(block)
-        used += len(block)
-    if omitted:
-        parts.append("\n=== NOT INCLUDED (package budget) ===")
-        parts.extend(omitted)
-    return "\n".join(parts)
-
 def packager_sha256() -> str:
     """Paketleme kodunun + sabitlerinin parmak izi; değişirse eski kanıt `stale` olur."""
     h = hashlib.sha256()
     # Sabitler de parmak izine girer: eşik/dışlama listesi değişirse kanıt bayatlar.
+    from probes import jev_package as packaging
+
     h.update(repr((
         GOLDEN_JEV_PACKAGE_VERSION,
-        JEV_PACKAGE_MAX_CHARS,
-        tuple(sorted(JEV_PACKAGE_SKIP_DIRS)),
-        tuple(sorted(JEV_PACKAGE_SKIP_SUFFIXES)),
+        packaging.JEV_PACKAGE_MAX_CHARS,
+        tuple(sorted(packaging.JEV_PACKAGE_SKIP_DIRS)),
+        tuple(sorted(packaging.JEV_PACKAGE_SKIP_SUFFIXES)),
+        tuple(sorted(packaging.JEV_PACKAGE_SKIP_NAMES)),
     )).encode("utf-8"))
     h.update(b"\0")
-    for fn in (build_jev_package, _jev_excluded, _line_counts):
+    for fn in (packaging.build_jev_package, packaging._jev_excluded, packaging._line_counts):
         h.update(inspect.getsource(fn).encode("utf-8"))
         h.update(b"\0")
     return h.hexdigest()
@@ -667,12 +587,6 @@ def load_golden_jev_evidence(root: Path, task_id: str) -> dict[str, Any]:
 JEV_PASSES = (1, 2)
 
 
-def blind_state_sha256(root: Path, task_id: str, run_dir: Path) -> str:
-    """Hakeme gidecek kör state'in içerik parmak izi (paketleme değişimini yakalar)."""
-    state_text, _ = build_clean_blind_state(root, task_id, run_dir)
-    return hashlib.sha256(state_text.encode("utf-8")).hexdigest()
-
-
 def jev_cache_dir(study_path: Path) -> Path:
     return study_path / "blind" / "jev_raw"
 
@@ -729,18 +643,26 @@ def judge_blinded_with_fresh_cache(
     *,
     dry_run: bool = False,
     purge: bool = False,
+    state_text: str | None = None,
 ) -> tuple[JudgeResult, dict[str, Any]]:
-    """`judge_run_blinded` sarmalayıcısı: eski cevap dönmesini engeller, iz kaydeder."""
+    """Kesmesiz paket state'i kurar, eski cevap dönmesini engeller ve iz kaydeder."""
     cache_dir = jev_cache_dir(study_path)
     run_dir = study_path / "runs" / run_id
-    state_sha = blind_state_sha256(root, task_id, run_dir)
+    state = state_text if state_text is not None else package_blind_state(root, task_id, run_dir)
+    state_sha = hashlib.sha256(state.encode("utf-8")).hexdigest()
     existed_before = {
         pass_no: (cache_dir / f"{blind_code}.pass{pass_no}.response.json").is_file()
         for pass_no in JEV_PASSES
     }
     prep = prepare_jev_cache(cache_dir, blind_code, state_sha, purge=purge)
-    result = judge_run_blinded(
-        root, study_path, run_id, task_id, blind_code, dry_run=dry_run
+    result = judge_state_packaged(
+        root,
+        study_path,
+        run_id,
+        task_id,
+        blind_code,
+        state_text=state,
+        dry_run=dry_run,
     )
     passes: list[dict[str, Any]] = []
     for pass_no in JEV_PASSES:
@@ -795,6 +717,7 @@ def run_golden_jev(
     (run_dir / "deliverables").mkdir(parents=True, exist_ok=True)
     package = build_jev_package(starter, workspace)
     (run_dir / "capture" / "workspace.patch").write_text(package, encoding="utf-8")
+    golden_state = compose_blind_state(root, task_id, package)
 
     jev, cache_info = judge_blinded_with_fresh_cache(
         root,
@@ -804,6 +727,7 @@ def run_golden_jev(
         blind_code=f"golden-{task_id}",
         dry_run=dry_run,
         purge=purge_cache,
+        state_text=golden_state,
     )
     if dry_run:
         return jev
