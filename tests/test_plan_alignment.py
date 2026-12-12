@@ -8,6 +8,7 @@ Bu test dosyası, teslim paketindeki "ALL PASS" iddiasının tekrar üretilebili
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -17,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 from evalcore.config import build_matrix
-from evalcore.judge import _format_blind_state
+from evalcore.judge import _format_blind_state, ensure_blind_mapping
 from evalcore.runner import collect_study_hashes, freeze_study, load_or_verify_freeze
 from evalcore.schemas import (
     GateResults,
@@ -51,6 +52,7 @@ from experiment import (
     judge_blinded_with_fresh_cache,
     load_golden_jev_evidence,
     load_study_spec,
+    migrate_blind_mapping,
     package_blind_state,
     package_blind_state_detailed,
     packager_sha256,
@@ -1410,3 +1412,40 @@ def test_freeze_writes_stable_run_ids(tmp_path: Path) -> None:
 
     lock = json.loads((tmp_path / "artifacts/smoke-v1/freeze.lock.json").read_text(encoding="utf-8"))
     assert [r["run_id"] for r in lock["matrix"]] == expected
+
+
+def _blind_fixture(tmp_path: Path, mapping: dict[str, str]) -> Path:
+    study = tmp_path / "study"
+    (study / "blind").mkdir(parents=True)
+    key = study / "blind" / "blind-key.json"
+    key.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
+    (study / "blind" / "blind-key.sha256").write_text(
+        hashlib.sha256(key.read_bytes()).hexdigest() + "\n", encoding="utf-8"
+    )
+    return study
+
+
+def test_blind_mapping_migration_keeps_codes(tmp_path: Path) -> None:
+    study = _blind_fixture(tmp_path, {"CAL-001": "abcd1234", "CAL-002": "ef567890"})
+    mapping = migrate_blind_mapping(study, {"CAL-001": "CAL-t4-R0-opus-2"})
+
+    assert mapping["CAL-t4-R0-opus-2"] == "abcd1234", "kod değişmemeli"
+    assert mapping["CAL-002"] == "ef567890"
+    assert "CAL-001" not in mapping
+    assert (study / "blind" / "blind-key.prev.json").is_file()
+
+    key = study / "blind" / "blind-key.json"
+    assert (study / "blind" / "blind-key.sha256").read_text().strip() == hashlib.sha256(
+        key.read_bytes()
+    ).hexdigest()
+    again = ensure_blind_mapping(study, sorted(mapping))
+    assert again == mapping, "ensure mevcut kodları değiştirmemeli"
+    assert ensure_blind_mapping(study, sorted(mapping)) == mapping
+
+
+def test_blind_mapping_new_stable_id_gets_new_code(tmp_path: Path) -> None:
+    study = _blind_fixture(tmp_path, {"CAL-t4-R0-opus-2": "abcd1234"})
+    mapping = ensure_blind_mapping(study, ["CAL-t4-R0-opus-2", "CAL-t1-R0-opus-1"])
+    assert mapping["CAL-t4-R0-opus-2"] == "abcd1234"
+    new_code = mapping["CAL-t1-R0-opus-1"]
+    assert len(new_code) == 8 and new_code != "abcd1234"

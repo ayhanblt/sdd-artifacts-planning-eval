@@ -1459,6 +1459,51 @@ def stable_run_id(row: MatrixRow) -> str:
     return f"{prefix}-{task_token}-{row.condition}-{model_token}-{int(row.repeat)}"
 
 
+def migrate_blind_mapping(
+    study_dir: Path, old_to_new: dict[str, str], drop: set[str] | None = None
+) -> dict[str, str]:
+    """blind-key.json'u eski ID'den stable ID'ye taşır; KODLAR değişmez.
+
+    Yeniden adlandırılan koşular eski blind kodlarını korur (aynı koşu, aynı kod). Eski anahtarlar
+    düşer, taşınmayan (ör. gelecekte eklenecek) anahtarlar aynen kalır. Yedek: `blind-key.prev.json`.
+    """
+    blind_dir = study_dir / "blind"
+    key_path = blind_dir / "blind-key.json"
+    sha_path = blind_dir / "blind-key.sha256"
+    if not key_path.is_file():
+        raise FileNotFoundError(f"blind-key.json yok: {key_path}")
+    if sha_path.is_file():
+        expected = sha_path.read_text(encoding="utf-8").strip()
+        actual = _sha256_file(key_path)
+        if expected != actual:
+            raise ValueError("Blind mapping integrity violation: blind-key.sha256 mismatch!")
+
+    mapping = json.loads(key_path.read_text(encoding="utf-8"))
+    backup = blind_dir / "blind-key.prev.json"
+    backup.write_text(key_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    migrated: dict[str, str] = {}
+    for old_id, new_id in old_to_new.items():
+        code = mapping.get(old_id)
+        if code is None:
+            continue
+        if new_id in migrated and migrated[new_id] != code:
+            raise ValueError(f"blind kod çakışması: {new_id}")
+        if new_id in mapping and mapping[new_id] != code:
+            raise ValueError(f"hedef ID zaten farklı kodla kayıtlı: {new_id}")
+        migrated[new_id] = code
+
+    retired = set(drop or set()) | set(old_to_new)
+    new_mapping = {key: code for key, code in mapping.items() if key not in retired}
+    new_mapping.update(migrated)
+
+    key_path.write_text(
+        json.dumps(new_mapping, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    sha_path.write_text(_sha256_file(key_path) + "\n", encoding="utf-8")
+    return new_mapping
+
+
 def freeze_study_stable(root: Path, study_id: str) -> dict[str, Any]:
     """Core freeze'un üstüne konumdan bağımsız run ID'leri yazar (evalcore değişmez)."""
     lock = freeze_study(root, study_id)
