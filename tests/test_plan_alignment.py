@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from evalcore.schemas import (
 
 from experiment import (
     GATE_D_ITEM_PASSES_REQUIRED,
+    JEV_PACKAGE_MAX_CHARS,
     REPO_ROOT,
     REPORTS_DIR,
     FrozenInputsDriftError,
@@ -33,6 +35,7 @@ from experiment import (
     _golden_jev_evidence_path,
     _study_expected_cells,
     build_calibration_report,
+    build_jev_package,
     collect_extra_hashes,
     collect_gate_e_evidence,
     gate_d_summary,
@@ -41,6 +44,7 @@ from experiment import (
     load_golden_jev_evidence,
     load_study_spec,
     rubric_fingerprint,
+    run_golden_jev,
     task_fingerprint,
     verify_extra_hashes,
     write_extra_hashes,
@@ -587,3 +591,102 @@ def test_gate_d_fails_on_human_review_or_incomplete_or_empty() -> None:
     assert golden_jev_passed(_jev([("pass", False, _passes("pass", "pass"))], complete=False)) is False
     assert golden_jev_passed(_jev([])) is False
     assert golden_jev_passed(None) is False
+
+
+def _golden_workspace(tmp_path: Path, task_id: str, scripts: tuple[str, ...]) -> tuple[Path, Path]:
+    """Altın çözümü geçici workspace'te üretir ve grader çöpünü taklit eder."""
+    task = REPO_ROOT / "tasks" / task_id
+    ws = tmp_path / f"ws_{task_id}"
+    shutil.copytree(task / "starter", ws)
+    for script in scripts:
+        subprocess.run(["bash", str(task / script)], cwd=ws, capture_output=True, check=True)
+    cache = ws / ".pytest_cache"
+    cache.mkdir(exist_ok=True)
+    (cache / "README.md").write_text("# pytest cache", encoding="utf-8")
+    bytecache = ws / "__pycache__"
+    bytecache.mkdir(exist_ok=True)
+    (bytecache / "junk.pyc").write_bytes(b"junk")
+    return task / "starter", ws
+
+
+@pytest.mark.parametrize(
+    ("task_id", "scripts", "needles"),
+    [
+        (
+            "t2_plan_heavy",
+            ("solution.sh",),
+            ("from workflow.state import can_transition", "_set_status", "def resume"),
+        ),
+        (
+            "t4_handoff_ledger",
+            ("solution_p1.sh", "solution_p2.sh"),
+            ("invalidate_since", "from_jsonl", "upcast_snapshot"),
+        ),
+    ],
+)
+def test_jev_package_is_clean_and_complete(
+    tmp_path: Path, task_id: str, scripts: tuple[str, ...], needles: tuple[str, ...]
+) -> None:
+    """Hakem paketi çöp içermez, kesilmez ve kablolama kanıtını taşır."""
+    starter, ws = _golden_workspace(tmp_path, task_id, scripts)
+    package = build_jev_package(starter, ws)
+
+    assert ".pytest_cache" not in package
+    assert "__pycache__" not in package
+    assert "[patch truncated" not in package
+    assert "[deliverable truncated" not in package
+    for needle in needles:
+        assert needle in package, f"{task_id}: pakette '{needle}' yok"
+    assert len(package) <= JEV_PACKAGE_MAX_CHARS
+
+
+def test_jev_package_skips_junk_files(tmp_path: Path) -> None:
+    starter = tmp_path / "starter"
+    ws = tmp_path / "ws"
+    (starter / "src").mkdir(parents=True)
+    (ws / "src").mkdir(parents=True)
+    (starter / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / "src" / "a.py").write_text("x = 2\n", encoding="utf-8")
+    for junk in (".pytest_cache/README.md", "__pycache__/a.pyc", ".venv/lib/x.py"):
+        path = ws / junk
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("junk", encoding="utf-8")
+
+    package = build_jev_package(starter, ws)
+    assert "a.py" in package and "x = 2" in package
+    assert "junk" not in package
+    for marker in (".pytest_cache", "__pycache__", ".venv"):
+        assert marker not in package
+
+
+def test_dry_run_judge_builds_package_without_writing_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--dry-run-judge` paketi kurar, API çağırmaz ve kanıt dosyası yazmaz."""
+    starter, ws = _golden_workspace(tmp_path, "t2_plan_heavy", ("solution.sh",))
+    captured: dict[str, object] = {}
+
+    def fake_judge_run_blinded(root, study_dir, run_id, task_id, blind_code, **kwargs):
+        captured["dry_run"] = kwargs.get("dry_run")
+        patch_path = Path(study_dir) / "runs" / run_id / "capture" / "workspace.patch"
+        captured["package"] = patch_path.read_text(encoding="utf-8")
+        return JudgeResult(
+            run_id=run_id,
+            blind_code=blind_code,
+            judge_model="jev-1.14.0",
+            items=[],
+            complete=False,
+        )
+
+    monkeypatch.setattr("experiment.judge_run_blinded", fake_judge_run_blinded)
+    evidence_path = _golden_jev_evidence_path(REPO_ROOT, "t2_plan_heavy")
+    before = evidence_path.read_bytes() if evidence_path.is_file() else None
+
+    run_golden_jev(REPO_ROOT, "t2_plan_heavy", starter, ws, dry_run=True)
+
+    package = str(captured["package"])
+    assert captured["dry_run"] is True
+    assert ".pytest_cache" not in package
+    assert "[patch truncated" not in package
+    after = evidence_path.read_bytes() if evidence_path.is_file() else None
+    assert after == before, "dry-run kanıt dosyasını değiştirmemeli"

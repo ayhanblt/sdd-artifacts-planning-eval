@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -394,6 +395,91 @@ def reports_root(root: Path) -> Path:
     return path
 GOLDEN_JEV_SCHEMA_VERSION = 1
 
+# Jev paketi: `specs/` benzeri girdiler değil, altın çözümün kendisi gider.
+# evalcore `_format_blind_state` paketi 76k karakterle ve dosya başına 8k ile sınırlar;
+# bu yüzden paket burada kendimiz kurulur: çöp (pytest cache, __pycache__, .pyc) dışlanır,
+# büyük dosya tek başına 8k'da kesilmesin diye tam içerik "file bundle" olarak verilir.
+JEV_PACKAGE_MAX_CHARS = 34_000
+JEV_PACKAGE_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".venv",
+        "venv",
+        "node_modules",
+        ".tox",
+        "htmlcov",
+        ".coverage",
+    }
+)
+JEV_PACKAGE_SKIP_SUFFIXES = frozenset({".pyc", ".pyo", ".so", ".dylib", ".bin"})
+
+
+def _jev_excluded(rel: Path) -> bool:
+    """Jev paketine girmeyecek dosya mı (önbellek/çöp)?"""
+    if any(part in JEV_PACKAGE_SKIP_DIRS for part in rel.parts):
+        return True
+    return rel.suffix.lower() in JEV_PACKAGE_SKIP_SUFFIXES or rel.name == ".DS_Store"
+
+
+def _line_counts(old: str, new: str) -> tuple[int, int]:
+    adds = dels = 0
+    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), n=0, lineterm=""):
+        if line.startswith(("+++", "---")):
+            continue
+        if line.startswith("+"):
+            adds += 1
+        elif line.startswith("-"):
+            dels += 1
+    return adds, dels
+
+
+def build_jev_package(starter: Path, workspace: Path) -> str:
+    """Jev'e giden paketi kurar: değişiklik özeti + tam dosya içerikleri (çöp hariç).
+
+    Neden git diff değil: evalcore paketi 36k patch + dosya başına 8k ile kesiyor; 8k'dan
+    büyük executor.py/engine.py yarıda kalıp mimari kablolama kanıtı hakeme ulaşmıyordu.
+    Tam içerik + kısa özet, 34k sınırı içinde kalır ve hiçbir kesme işareti üretmez.
+    """
+    entries: list[tuple[Path, str, int, int]] = []
+    for path in sorted(workspace.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(workspace)
+        if _jev_excluded(rel):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        old_path = starter / rel
+        old = old_path.read_text(encoding="utf-8") if old_path.is_file() else ""
+        adds, dels = _line_counts(old, text)
+        entries.append((rel, text, adds, dels))
+
+    # Testler en sona: kaynak modüller rubric kalemlerine daha yakın.
+    entries.sort(key=lambda item: (item[0].parts[0] == "tests", str(item[0])))
+
+    summary = ["=== CHANGE SUMMARY ==="]
+    summary.extend(f"{rel}: +{adds}/-{dels}" for rel, _, adds, dels in entries)
+    parts = summary
+    used = len("\n".join(parts))
+    omitted: list[str] = []
+    for rel, text, _, _ in entries:
+        block = f"\n=== FILE: {rel} ===\n{text}"
+        if used + len(block) > JEV_PACKAGE_MAX_CHARS:
+            omitted.append(str(rel))
+            continue
+        parts.append(block)
+        used += len(block)
+    if omitted:
+        parts.append("\n=== NOT INCLUDED (package budget) ===")
+        parts.extend(omitted)
+    return "\n".join(parts)
+
 # Kapı D kuralı — PROTOCOL.md §4.2 (12 Aralık 2026, 2. revizyon).
 # score_fraction ve product_score için EŞİK YOK; ikisi de yalnız raporlanır.
 GATE_D_ITEM_PASSES_REQUIRED = 2
@@ -514,10 +600,14 @@ def load_golden_jev_evidence(root: Path, task_id: str) -> dict[str, Any]:
     return {"status": "ok", "jev": jev, "reason": "görev ve rubrik sürümü güncel"}
 
 
-def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> JudgeResult:
+def run_golden_jev(
+    root: Path, task_id: str, starter: Path, workspace: Path, *, dry_run: bool = False
+) -> JudgeResult:
     """Altın çözüm için GERÇEK kör Jev yolunu çalıştırır — model/API çağrısı YAPAR.
 
     Yalnız `validate-golden --with-jev` ile, ücretli çağrı yetkisi verildiğinde çalıştırılır.
+    Paket `build_jev_package` ile kurulur (çöp hariç, kesme yok); `dry_run=True` yalnız
+    paketleme yolunu çalıştırır, API çağırmaz ve kanıt dosyası **yazmaz**.
     Kanıt `artifacts/reports/golden-jev/<task>.json` olarak görev/rubrik parmak iziyle saklanır.
     """
     synth_study = root / GOLDEN_JEV_SUBDIR
@@ -525,14 +615,11 @@ def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> 
     if run_dir.exists():
         shutil.rmtree(run_dir)
     (run_dir / "capture").mkdir(parents=True, exist_ok=True)
-    shutil.copytree(workspace, run_dir / "deliverables")
-    diff = subprocess.run(
-        ["git", "diff", "--no-index", "--", str(starter), str(workspace)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    (run_dir / "capture" / "workspace.patch").write_text(diff.stdout, encoding="utf-8")
+    # Tüm içerik tek pakette: aynı kaynağı iki kez (patch + deliverables) göndermek
+    # 76k'lık hakem bütçesini boşa harcıyordu.
+    (run_dir / "deliverables").mkdir(parents=True, exist_ok=True)
+    package = build_jev_package(starter, workspace)
+    (run_dir / "capture" / "workspace.patch").write_text(package, encoding="utf-8")
 
     jev = judge_run_blinded(
         root,
@@ -540,7 +627,10 @@ def run_golden_jev(root: Path, task_id: str, starter: Path, workspace: Path) -> 
         run_id=task_id,
         task_id=task_id,
         blind_code=f"golden-{task_id}",
+        dry_run=dry_run,
     )
+    if dry_run:
+        return jev
     evidence = {
         "schema_version": GOLDEN_JEV_SCHEMA_VERSION,
         "task_id": task_id,
@@ -592,7 +682,9 @@ def gate_d_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     return {"status": status, "detail": detail}
 
 
-def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False) -> dict[str, Any]:
+def validate_golden_solutions(
+    root: Path = REPO_ROOT, *, with_jev: bool = False, dry_run_judge: bool = False
+) -> dict[str, Any]:
     """Gate D — altın çözüm: deterministik testler + **gerçek kör Jev 10/10**.
 
     Sentetik `pass` üretilmez (PROTOCOL.md §4.2 Kapı D). Jev kanıtı yoksa veya görev/rubrik
@@ -713,7 +805,7 @@ def validate_golden_solutions(root: Path = REPO_ROOT, *, with_jev: bool = False)
             )
             evidence = load_golden_jev_evidence(root, tid)
             if evidence["status"] != "ok" and with_jev:
-                run_golden_jev(root, tid, starter, ws)
+                run_golden_jev(root, tid, starter, ws, dry_run=dry_run_judge)
                 evidence = load_golden_jev_evidence(root, tid)
 
             jev = evidence.get("jev")
@@ -1194,6 +1286,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run the real blind Jev path (paid/model calls) and store artifacts/reports/golden-jev evidence",
     )
+    p_golden.add_argument(
+        "--dry-run-judge",
+        action="store_true",
+        help="Build the Jev package without any API call (packaging check; no evidence written)",
+    )
 
     p_freeze = sub.add_parser("freeze", help="Freeze study specs & hashes")
     p_freeze.add_argument("--study", default="main-v1")
@@ -1228,7 +1325,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "validate-golden":
-        res = validate_golden_solutions(REPO_ROOT, with_jev=bool(args.with_jev))
+        res = validate_golden_solutions(
+            REPO_ROOT,
+            with_jev=bool(args.with_jev),
+            dry_run_judge=bool(getattr(args, "dry_run_judge", False)),
+        )
         print(json.dumps(res, indent=2))
         return 0 if res["all_ok"] else 1
 
