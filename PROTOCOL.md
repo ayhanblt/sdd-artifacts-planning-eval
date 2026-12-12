@@ -55,6 +55,18 @@ Kapı 0 geçilmeden hiçbir koşu (smoke dâhil) başlatılmaz. Her madde CLI'de
 6. Tüm modellerde `effort = medium` desteklenmeli (`specs/env-pin.json → default_effort`).
 7. `specs/pricing.yaml` içindeki her modelin `price_status: verified_*` olması; `TODO_verify` kalan varsa **freeze kapısında açık madde** olarak raporlanır, maliyet/ROI sütunları o koşu için eksik işaretlenir.
 
+### 1.4 Freeze Sınıflandırması ve `artifacts/` Kuralı
+
+> **Kural:** `artifacts/` elden çıkarılabilir olmalıdır; oradaki her şey silinip yeniden üretilebilir. Üretilemeyen bir şey oraya konmaz.
+
+| Sınıf | Neler | Sonuç |
+|---|---|---|
+| **A — yeni freeze + yeni study sürümü** | `tasks/`, `specs/`, `experiment.py`, `probes/`, `injectors/`, `runners/`, `docker/`; skills/rules/memory/hooks/mcp içinde ajan davranışını etkileyen değişiklikler; bağımlılık/imaj/model değişimi | Eski kanıt korunur; yeni sürüm numarası + yeni `freeze.lock.json` |
+| **B — yeni freeze gerekmez** | `DESIGN.md`, `PROTOCOL.md`, `tests/`, `artifacts/` rapor ve log çıktıları, tarihsel arşiv | Serbestçe değişebilir; hash kümesi etkilenmez |
+| **C — gri alan** | `experiment.py` içindeki yorum/log/rapor-yolu değişiklikleri | Dosya bütünü hash'landığı için mekanik olarak A. Kural: **veri görülmeden önce kabul, veri görüldükten sonra asla** |
+
+**Enjeksiyon kilidi:** `evalcore.collect_study_hashes` `injectors/` ve `runners/` dizinlerini hash'lemez. Bu iki dizin `artifacts/<study>/extra_hashes.json` ile ayrıca kilitlenir; `smoke`, `calibrate` ve `run` yolları koşu başlamadan bu dosyayı doğrular (aynı hash fonksiyonu hem freeze hem doğrulamada kullanılır). Uyuşmazlıkta koşu **başlatılmaz**: `[FREEZE DRIFT] ... değişen dosyalar`, çıkış kodu `2`. Dosya yoksa "yeniden freeze gerekli" hatası verilir; sessizce geçilmez.
+
 ---
 
 ## 2. Artifact Sözleşmesi, Çok-Oturumlu & Hibrit Orkestrasyon ve Körlük Koruması

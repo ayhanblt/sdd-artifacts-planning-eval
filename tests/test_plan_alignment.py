@@ -21,9 +21,12 @@ from evalcore.schemas import GateResults, ScoreCard
 from experiment import (
     REPO_ROOT,
     REPORTS_DIR,
+    FrozenInputsDriftError,
+    _execute_and_evaluate_study,
     _golden_jev_evidence_path,
     _study_expected_cells,
     build_calibration_report,
+    collect_extra_hashes,
     collect_gate_e_evidence,
     gate_d_summary,
     is_gate_task,
@@ -31,6 +34,8 @@ from experiment import (
     load_study_spec,
     rubric_fingerprint,
     task_fingerprint,
+    verify_extra_hashes,
+    write_extra_hashes,
     write_harness_support_report,
 )
 
@@ -405,3 +410,63 @@ def test_report_writes_keep_specs_hashes_and_freeze(tmp_path: Path) -> None:
 
     assert (tmp_path / "artifacts" / "reports" / "harness-support.json").is_file()
     assert not (tmp_path / "specs" / "harness-support.json").exists()
+
+
+def _make_frozen_tmp_repo(tmp_path: Path) -> Path:
+    """Freeze alınmış (extra_hashes dâhil) geçici repo kopyası."""
+    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
+    shutil.copy2(REPO_ROOT / "experiment.py", tmp_path / "experiment.py")
+    for rel in ("probes", "tasks", "injectors", "runners"):
+        if (REPO_ROOT / rel).is_dir():
+            shutil.copytree(REPO_ROOT / rel, tmp_path / rel)
+    freeze_study(tmp_path, "smoke-v1", allow_missing_image=True)
+    write_extra_hashes(tmp_path, "smoke-v1")
+    return tmp_path
+
+
+def test_extra_hashes_cover_injectors_and_runners() -> None:
+    """Enjeksiyon ve orkestrasyon kodu kilidin içinde olmalı."""
+    hashes = collect_extra_hashes(REPO_ROOT)
+    assert "injectors/sdd_protocol.py" in hashes
+    assert "runners/hybrid_handoff.py" in hashes
+    assert "runners/multi_phase.py" in hashes
+
+
+def test_extra_hashes_verify_passes_when_unchanged(tmp_path: Path) -> None:
+    repo = _make_frozen_tmp_repo(tmp_path)
+    verify_extra_hashes(repo, "smoke-v1")  # istisna yok
+
+
+def test_injector_change_blocks_run(tmp_path: Path) -> None:
+    repo = _make_frozen_tmp_repo(tmp_path)
+    target = repo / "injectors" / "sdd_protocol.py"
+    target.write_text(target.read_text(encoding="utf-8") + "\n# drift\n", encoding="utf-8")
+    with pytest.raises(FrozenInputsDriftError, match="injectors/sdd_protocol.py"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+
+def test_runner_change_blocks_run(tmp_path: Path) -> None:
+    repo = _make_frozen_tmp_repo(tmp_path)
+    target = repo / "runners" / "hybrid_handoff.py"
+    target.write_text(target.read_text(encoding="utf-8") + "\n# drift\n", encoding="utf-8")
+    with pytest.raises(FrozenInputsDriftError, match="runners/hybrid_handoff.py"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+
+def test_missing_extra_hashes_asks_for_refreeze(tmp_path: Path) -> None:
+    repo = _make_frozen_tmp_repo(tmp_path)
+    (repo / "artifacts" / "smoke-v1" / "extra_hashes.json").unlink()
+    with pytest.raises(FrozenInputsDriftError, match="Yeniden freeze gerekli"):
+        verify_extra_hashes(repo, "smoke-v1")
+
+
+def test_run_path_rejects_drift_before_any_docker_or_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Koşu yolu, enjeksiyon kilidi kırıksa docker/model çağrısından önce durur."""
+    repo = _make_frozen_tmp_repo(tmp_path)
+    target = repo / "injectors" / "sdd_protocol.py"
+    target.write_text(target.read_text(encoding="utf-8") + "\n# drift\n", encoding="utf-8")
+    monkeypatch.setattr("experiment.load_or_verify_freeze", lambda *_a, **_k: None)
+    with pytest.raises(FrozenInputsDriftError):
+        _execute_and_evaluate_study(repo, "smoke-v1")

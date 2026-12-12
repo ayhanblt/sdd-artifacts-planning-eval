@@ -229,6 +229,7 @@ def _execute_and_evaluate_study(
     dry_run_judge: bool = False,
 ) -> list[ScoreCard]:
     load_or_verify_freeze(root, study_id)
+    verify_extra_hashes(root, study_id)
     sdir = study_dir(root, study_id)
     spec = load_study_spec(root)
     rows = _balanced_matrix(build_matrix(root, study_id), int(spec["studies"][study_id]["seed"]))
@@ -305,6 +306,71 @@ HARNESS_REPORT_NAME = "harness-support.json"
 CALIBRATION_REPORT_NAME = "calibration-report.json"
 GOLDEN_JEV_DIRNAME = "golden-jev"
 GOLDEN_JEV_SUBDIR = REPORTS_DIR / GOLDEN_JEV_DIRNAME
+
+
+EXTRA_HASH_DIRS = ("injectors", "runners")
+EXTRA_HASH_FILENAME = "extra_hashes.json"
+
+
+class FrozenInputsDriftError(RuntimeError):
+    """Freeze sonrası enjeksiyon (injectors/) veya orkestrasyon (runners/) kodu değişmiş."""
+
+
+def collect_extra_hashes(root: Path) -> dict[str, str]:
+    """Freeze kilidinin kapsamadığı enjeksiyon/orkestrasyon kodunun SHA-256'ları.
+
+    `evalcore.collect_study_hashes` bu iki dizini hash'lemediği için ayrı kilitlenir.
+    Hem freeze hem doğrulama bu tek fonksiyonu kullanır (kopyala-yapıştır liste yok).
+    """
+    hashes: dict[str, str] = {}
+    for rel_dir in EXTRA_HASH_DIRS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*.py")):
+            if not p.name.startswith(".") and "__pycache__" not in p.parts:
+                hashes[str(p.relative_to(root))] = _sha256_file(p)
+    return hashes
+
+
+def write_extra_hashes(root: Path, study_id: str) -> dict[str, str]:
+    """`artifacts/<study>/extra_hashes.json` yazar (freeze komutu kullanır)."""
+    hashes = collect_extra_hashes(root)
+    sdir = study_dir(root, study_id)
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / EXTRA_HASH_FILENAME).write_text(
+        json.dumps(hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return hashes
+
+
+def verify_extra_hashes(root: Path, study_id: str) -> dict[str, str]:
+    """Koşu başlamadan enjeksiyon/orkestrasyon kilidini doğrular; uyuşmazsa koşuyu durdurur."""
+    path = study_dir(root, study_id) / EXTRA_HASH_FILENAME
+    if not path.is_file():
+        raise FrozenInputsDriftError(
+            f"'{study_id}' için {EXTRA_HASH_FILENAME} yok: enjeksiyon kilidi doğrulanamıyor. "
+            f"Yeniden freeze gerekli -> .venv/bin/python experiment.py freeze --study {study_id}"
+        )
+    try:
+        recorded: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FrozenInputsDriftError(
+            f"'{study_id}' için {EXTRA_HASH_FILENAME} okunamadı ({exc}). "
+            f"Yeniden freeze gerekli -> .venv/bin/python experiment.py freeze --study {study_id}"
+        ) from exc
+    current = collect_extra_hashes(root)
+    changed = sorted(
+        key for key in set(recorded) | set(current) if recorded.get(key) != current.get(key)
+    )
+    if changed:
+        raise FrozenInputsDriftError(
+            f"Enjeksiyon/orkestrasyon kodu freeze sonrası değişti ({len(changed)} dosya): "
+            + ", ".join(changed)
+            + f". Koşu başlatılmadı. Yeniden freeze -> "
+            f".venv/bin/python experiment.py freeze --study {study_id}"
+        )
+    return current
 
 
 def reports_root(root: Path) -> Path:
@@ -1106,17 +1172,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "freeze":
         lock = freeze_study(REPO_ROOT, args.study)
-        extra_hashes: dict[str, str] = {}
-        for rel_dir in ("injectors", "runners"):
-            base = REPO_ROOT / rel_dir
-            if base.is_dir():
-                for p in sorted(base.rglob("*.py")):
-                    if not p.name.startswith(".") and "__pycache__" not in p.parts:
-                        extra_hashes[str(p.relative_to(REPO_ROOT))] = _sha256_file(p)
-        sdir = study_dir(REPO_ROOT, args.study)
-        (sdir / "extra_hashes.json").write_text(
-            json.dumps(extra_hashes, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        extra_hashes = write_extra_hashes(REPO_ROOT, args.study)
         print(f"Frozen {args.study}: {len(lock.matrix)} runs, image={lock.docker_image_id}, extra_hashes={len(extra_hashes)}")
         return 0
 
@@ -1141,6 +1197,9 @@ def main(argv: list[str] | None = None) -> int:
                 retry_infra_errors=args.retry_infra_errors,
                 dry_run_judge=args.dry_run_judge,
             )
+        except FrozenInputsDriftError as exc:
+            print(f"[FREEZE DRIFT] {exc}", file=sys.stderr)
+            return 2
         except BlindingBreachError as exc:
             print(f"[BLINDING BREACH] {exc}", file=sys.stderr)
             return 3
