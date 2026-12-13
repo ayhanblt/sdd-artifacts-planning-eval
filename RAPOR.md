@@ -1,7 +1,7 @@
 # RAPOR — Bölüm 05: SDD, Artifacts, Planning & TDD
 
 **Proje:** `sdd-artifacts-planning-eval` · **Study:** `main-v1` (120 koşu) + `calibration-v1` (36 koşu)
-**Dal / HEAD:** `ch05/plan-onay-2026-12-12` · `7a34338` — rapor yazılırken çalışma ağacında yalnız `RAPOR.md` izlenmiyor (untracked); başka değişiklik yok.
+**Dal / HEAD:** `ch05/plan-onay-2026-12-12` · `5578505` (bileşen analiz commit'i: `7a34338` — `main-v1_analysis.json` o commit'te üretildi) — belge dışında değişiklik yok.
 **Freeze:** `artifacts/calibration-v1/freeze.lock.json` (kod sonradan değişti; yeniden freeze bekliyor — koşuları etkilemez, §3.1).
 **Tarih:** 14 Aralık 2026 · **Durum:** taslak; yayın Ayhan onayına bağlı.
 
