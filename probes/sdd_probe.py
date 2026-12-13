@@ -5,7 +5,9 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import posixpath
 import re
+import shlex
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,33 +24,353 @@ SYNTAX_IMPORT_RE = re.compile(
 ASSERTION_FAIL_RE = re.compile(
     r"(AssertionError|\bFAILED\b|\b\d+\s+failed\b|E\s+assert\b)"
 )
-PYTEST_CMD_RE = re.compile(r"\b(?:pytest|py\.test|python\d?\s+-m\s+pytest)\b")
 AC_ID_RE = re.compile(r"\bAC-\d+\b")
 FR_ID_RE = re.compile(r"\bFR-\d+\b")
 
+# Ajan kabuğu /workspace içinde başlar; `cd` sonraki Bash çağrılarına taşınır.
+WORKSPACE_ROOT = "/workspace"
+PYTEST_EXE_NAMES = frozenset({"pytest", "py.test"})
+_PY_LAUNCHERS = ("uv", "poetry", "pipenv", "pdm")
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_REDIRECT_RE = re.compile(r"(?<![&])>>?\s*([^\s;|&<>]+)")
+_TEE_RE = re.compile(r"\btee\s+(?:-a\s+)?([^\s;|&<>]+)")
+_PY_ASSIGN_RE = re.compile(
+    r"^[ \t]*([A-Za-z_]\w*)\s*=\s*(?:(?:pathlib\.)?Path\(\s*)?['\"]([^'\"]+)['\"]",
+    re.MULTILINE,
+)
+_PY_OPEN_RE = re.compile(
+    r"open\(\s*(?:Path\(\s*)?(?:(['\"])([^'\"]+)\1|([A-Za-z_]\w*))\s*(?:,\s*([^()]*))?\)"
+)
+_PY_PATH_RE = re.compile(
+    r"Path\(\s*(?:(['\"])([^'\"]+)\1|([A-Za-z_]\w*))\s*\)\s*\.\s*(?:write_text|write_bytes)"
+)
+_PY_VAR_WRITE_RE = re.compile(r"([A-Za-z_]\w*)\s*\.\s*(?:write_text|write_bytes)\(")
+_WRITE_MODE_CHARS = set("wax+")
 
-def _classify_path(fpath: str) -> str | None:
+
+def classify_path(fpath: str) -> str | None:
+    """Yazma hedefini mekanizma türüne çevirir (`sdd_write` / `test_edit` / `src_edit`)."""
     norm = fpath.replace("\\", "/")
     while norm.startswith("./"):
         norm = norm[2:]
-    if "/.sdd/" in f"/{norm}" or norm.startswith(".sdd/"):
+    # Depo dışındaki geçici dosyalar (ör. /tmp/t.py) kod düzenlemesi sayılmaz.
+    if norm.startswith(("/tmp/", "/var/tmp/")):
+        return None
+    if "/.sdd/" in f"/{norm}":
         return "sdd_write"
-    if "/tests/" in f"/{norm}" or norm.startswith("tests/") or Path(norm).name.startswith("test_"):
+    if "/tests/" in f"/{norm}" or "/test/" in f"/{norm}" or Path(norm).name.startswith("test_"):
         return "test_edit"
-    if "/src/" in f"/{norm}" or norm.startswith("src/") or norm.endswith(".py"):
+    if "/src/" in f"/{norm}" or norm.endswith(".py"):
         return "src_edit"
     return None
 
 
-def _extract_bash_writes(cmd: str) -> list[str]:
+# Eski ad: probe içi çağrılar ve testler bunu kullanıyor.
+_classify_path = classify_path
+
+
+def _split_shell_segments(text: str) -> list[str]:
+    """`&&`, `||`, `;`, `|` üzerinden böler; tırnak içindekilere dokunmaz."""
+    parts: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\" and quote == '"' and i + 1 < len(text):
+                buf.append(text[i : i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        pair = text[i : i + 2]
+        if pair in ("&&", "||"):
+            parts.append("".join(buf))
+            buf = []
+            i += 2
+            continue
+        if ch in ";|":
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    parts.append("".join(buf))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _shell_units(cmd: str) -> list[tuple[str, list[str]]]:
+    """Komutu (segment, heredoc gövdeleri) birimlerine ayırır.
+
+    Heredoc gövdeleri segment metninden ÇIKARILIR: görev metninde geçen `pytest`
+    kelimesi komutu pytest koşusu gibi göstermemeli. Gövde, yalnız python
+    komutlarında yazma hedefi çıkarmak için ayrıca taranır.
+    """
+    units: list[tuple[str, list[str]]] = []
+    lines = cmd.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = _HEREDOC_RE.search(line)
+        bodies: list[str] = []
+        text = line
+        if m:
+            text = line[: m.start()].rstrip()
+            delimiter = m.group(2)
+            body: list[str] = []
+            i += 1
+            while i < len(lines) and lines[i].strip() != delimiter:
+                body.append(lines[i])
+                i += 1
+            i += 1  # ayırıcı satırı atla
+            bodies = ["\n".join(body)]
+        else:
+            i += 1
+        segs = _split_shell_segments(text)
+        for idx, seg in enumerate(segs):
+            units.append((seg, bodies if idx == len(segs) - 1 else []))
+    return units
+
+
+def _tokens(text: str) -> list[str]:
+    try:
+        return shlex.split(text, posix=True)
+    except ValueError:
+        return text.split()
+
+
+def _command_head(tokens: list[str]) -> tuple[str | None, list[str]]:
+    """Ortam değişkenlerini ve sarmalayıcıları atlayıp gerçek komutu döndürür."""
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if _ENV_ASSIGN_RE.match(tok):
+            idx += 1
+            continue
+        if tok in ("sudo", "time", "command", "exec", "env", "nice"):
+            idx += 1
+            # `env FOO=1 cmd` biçiminde atamaları da atla
+            while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
+                idx += 1
+            continue
+        break
+    if idx >= len(tokens):
+        return None, []
+    return tokens[idx], tokens[idx + 1 :]
+
+
+def _python_launch(tokens: list[str]) -> bool:
+    head, _ = _command_head(tokens)
+    if not head:
+        return False
+    return posixpath.basename(head).startswith("python")
+
+
+def command_runs_pytest(cmd: str, _depth: int = 0) -> bool:
+    """Komut gerçekten pytest çalıştırıyor mu (gövdedeki kelimeye bakmaz)."""
+    inner = unwrap_shell_command(cmd) if _depth < 3 else None
+    if inner is not None:
+        return command_runs_pytest(inner, _depth + 1)
+    for seg, _ in _shell_units(cmd):
+        head, rest = _command_head(_tokens(seg))
+        if not head:
+            continue
+        base = posixpath.basename(head)
+        if base in PYTEST_EXE_NAMES:
+            return True
+        if base.startswith("python"):
+            for i, tok in enumerate(rest[:4]):
+                if tok == "-m" and i + 1 < len(rest):
+                    if posixpath.basename(rest[i + 1]) in PYTEST_EXE_NAMES:
+                        return True
+                elif tok.startswith("-m") and len(tok) > 2 and tok[2:] in PYTEST_EXE_NAMES:
+                    return True
+            continue
+        if base in _PY_LAUNCHERS and "pytest" in [posixpath.basename(t) for t in rest[:4]]:
+            return True
+    return False
+
+
+def _resolve_target(target: str, cwd: str) -> str:
+    raw = target.strip().strip("'\"")
+    if not raw:
+        return ""
+    if raw.startswith("~"):
+        raw = WORKSPACE_ROOT + raw[1:]
+    if not raw.startswith("/"):
+        return posixpath.normpath(posixpath.join(cwd, raw))
+    return posixpath.normpath(raw)
+
+
+def _resolve_with_fallback(
+    target: str, cwd: str, workspace_root: Path | str | None = None
+) -> str:
+    """Göreli hedefi cwd'ye göre çözer; gerekirse /workspace köküne düşer.
+
+    Ajan bazen `cd` sonrası da depo köküne göre yol yazar (ör. `tests/x.py`).
+    cwd çözümü diskte yoksa ve kök çözümü varsa kök kullanılır.
+    """
+    cwd_path = _resolve_target(target, cwd)
+    if not target.strip().strip("'\"").startswith("/"):
+        root_path = _resolve_target(target, WORKSPACE_ROOT)
+        if root_path != cwd_path and workspace_root is not None:
+            base = Path(workspace_root)
+            rel_cwd = cwd_path[len(WORKSPACE_ROOT) :].lstrip("/")
+            rel_root = root_path[len(WORKSPACE_ROOT) :].lstrip("/")
+            cwd_exists = (base / rel_cwd).exists() if rel_cwd else False
+            root_exists = (base / rel_root).exists() if rel_root else False
+            if not cwd_exists and root_exists:
+                return root_path
+    return cwd_path
+
+
+def _sed_inplace_targets(seg: str) -> list[str]:
+    toks = _tokens(seg)
+    head, rest = _command_head(toks)
+    if not head or posixpath.basename(head) != "sed":
+        return []
+    inplace = False
+    has_expression = False
+    positional: list[str] = []
+    skip_next = False
+    for tok in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok.startswith("-") and tok != "-":
+            if tok in ("-e", "--expression"):
+                has_expression = True
+                skip_next = True
+            elif tok.startswith("-i") or (not tok.startswith("--") and "i" in tok[1:]):
+                inplace = True
+            continue
+        positional.append(tok)
+    if not inplace:
+        return []
+    return positional if has_expression else positional[1:]
+
+
+def _python_write_targets(body: str) -> list[str]:
+    """Python gövdesindeki yazma hedefleri (`open(...,'w')`, `Path(...).write_text`).
+
+    Değişkenler konum sırasıyla çözülür: aynı gövdede `p` yeniden atanıyorsa
+    her yazma kendi atamasındaki yolu kullanır.
+    """
+    events: list[tuple[int, str, str, str]] = []
+    for m in _PY_ASSIGN_RE.finditer(body):
+        # literal=atanan yol, var=değişken adı
+        events.append((m.start(), "assign", m.group(2), m.group(1)))
+    for m in _PY_PATH_RE.finditer(body):
+        events.append((m.start(), "write", m.group(2) or "", m.group(3) or ""))
+    for m in _PY_VAR_WRITE_RE.finditer(body):
+        events.append((m.start(), "write", "", m.group(1)))
+    for m in _PY_OPEN_RE.finditer(body):
+        mode = (m.group(4) or "").strip().strip("'\"").lower()
+        if not any(ch in mode for ch in _WRITE_MODE_CHARS):
+            continue  # mod yok ya da okuma
+        events.append((m.start(), "write", m.group(2) or "", m.group(3) or ""))
+    events.sort(key=lambda item: item[0])
+    variables: dict[str, str] = {}
     targets: list[str] = []
-    for m in re.finditer(r"(?:>|>>|tee\s+(?:-a\s+)?)\s*([^\s;|&]+)", cmd):
-        t = m.group(1).strip("'\"")
-        if t and not t.startswith("/dev/"):
-            targets.append(t)
-    for m in re.finditer(r"Path\(['\"]([^'\"]+)['\"]\)\.write_text", cmd):
-        targets.append(m.group(1))
+    for _, kind, literal, var in events:
+        if kind == "assign":
+            variables[var] = literal
+            continue
+        raw = literal or variables.get(var, "")
+        if raw:
+            targets.append(raw)
     return targets
+
+
+def _copy_targets(seg: str) -> list[str]:
+    """`cp` / `mv` / `install` hedefi de bir yazmadır (ör. `cp /tmp/t.py tests/test_*.py`)."""
+    tokens = _tokens(seg)
+    head, rest = _command_head(tokens)
+    if not head or posixpath.basename(head) not in ("cp", "mv", "install"):
+        return []
+    positional = [tok for tok in rest if not tok.startswith("-")]
+    if len(positional) < 2:
+        return []
+    dest = positional[-1]
+    return [] if dest.endswith("/") else [dest]
+
+
+def _numeric_write_targets(seg: str) -> list[str]:
+    targets: list[str] = []
+    for m in _REDIRECT_RE.finditer(seg):
+        targets.append(m.group(1))
+    for m in _TEE_RE.finditer(seg):
+        targets.append(m.group(1))
+    targets.extend(_sed_inplace_targets(seg))
+    targets.extend(_copy_targets(seg))
+    return targets
+
+
+_SHELL_WRAPPERS = ("bash", "sh", "zsh", "dash")
+
+
+def unwrap_shell_command(cmd: str) -> str | None:
+    """Codex `/bin/bash -lc "...script..."` sarmalını script metnine çevirir."""
+    tokens = _tokens(cmd)
+    head, rest = _command_head(tokens)
+    if not head or posixpath.basename(head) not in _SHELL_WRAPPERS:
+        return None
+    for idx, tok in enumerate(rest):
+        if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+            if idx + 1 < len(rest):
+                return rest[idx + 1]
+            return None
+    return None
+
+
+def bash_writes(
+    cmd: str,
+    cwd: str = WORKSPACE_ROOT,
+    *,
+    workspace_root: Path | str | None = None,
+    _depth: int = 0,
+) -> tuple[list[str], str]:
+    """Komuttaki yazma hedeflerini (çözümlenmiş) ve komut sonundaki cwd'yi döndürür.
+
+    Kabuk oturumu koşu boyunca yaşadığı için `cd` bir sonraki Bash çağrısına taşınır.
+    `bash -lc "..."` biçimindeki sarmal komutlar iç metne açılarak ayrıştırılır.
+    """
+    inner = unwrap_shell_command(cmd) if _depth < 3 else None
+    if inner is not None:
+        return bash_writes(inner, cwd, workspace_root=workspace_root, _depth=_depth + 1)
+    targets: list[str] = []
+    for seg, bodies in _shell_units(cmd):
+        cd_match = re.match(r"^cd(?:\s+|$)(.*)$", seg)
+        if cd_match:
+            dest = cd_match.group(1).strip()
+            if dest and dest != "-":
+                cwd = _resolve_target(dest, cwd) or cwd
+            continue
+        numeric = _numeric_write_targets(seg)
+        if _python_launch(_tokens(seg)) and bodies:
+            numeric.extend(_python_write_targets("\n".join(bodies)))
+        for raw in numeric:
+            resolved = _resolve_with_fallback(raw, cwd, workspace_root)
+            if resolved and not resolved.startswith("/dev/"):
+                targets.append(resolved)
+    return targets, cwd
+
+
+# Eski ad: dış çağrılar için korunur.
+def _extract_bash_writes(cmd: str) -> list[str]:
+    writes, _ = bash_writes(cmd)
+    return writes
 
 
 def _classify_pytest_outcome(is_error: bool, output_text: str) -> str:
@@ -66,16 +388,29 @@ def build_sdd_timeline(
     *,
     default_model: str,
     default_phase: int = 1,
+    workspace_root: Path | str | None = None,
+    phase_by_turn: list[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Convert normalized agent events into `/capture/sdd-timeline.jsonl` records."""
+    """Convert normalized agent events into `/capture/sdd-timeline.jsonl` records.
+
+    `phase_by_turn`: birleşik session'da ajan turu (1 tabanlı) -> faz numarası.
+    Rejim B arşivden yeniden hesaplanırken Oturum 1/2 ayrımı bundan gelir.
+    """
     timeline: list[dict[str, Any]] = []
     pending_pytest: dict[str, dict[str, Any]] = {}
     has_new_or_modified_tests = False
     seq = 0
+    cwd = WORKSPACE_ROOT
 
     for ev in events:
         raw = ev.raw if isinstance(ev.raw, dict) else {}
-        phase = int(raw.get("_evalcore_phase") or raw.get("_evalcore_turn") or default_phase)
+        phase: int | None = None
+        if raw.get("_evalcore_phase") or raw.get("_evalcore_turn"):
+            phase = int(raw.get("_evalcore_phase") or raw.get("_evalcore_turn"))
+        elif phase_by_turn and ev.turn_index and 1 <= ev.turn_index <= len(phase_by_turn):
+            phase = int(phase_by_turn[ev.turn_index - 1])
+        if phase is None:
+            phase = default_phase
         actor_model = ev.model or default_model
         utc = str(raw.get("timestamp") or datetime.now(UTC).isoformat().replace("+00:00", "Z"))
 
@@ -84,7 +419,7 @@ def build_sdd_timeline(
             tinput = ev.tool_input or {}
             if tname in ("Write", "Edit", "MultiEdit"):
                 fpath = str(tinput.get("file_path") or tinput.get("path") or "")
-                etype = _classify_path(fpath)
+                etype = classify_path(_resolve_with_fallback(fpath, cwd, workspace_root))
                 if etype:
                     if etype == "test_edit":
                         has_new_or_modified_tests = True
@@ -103,8 +438,9 @@ def build_sdd_timeline(
                     )
             elif tname == "Bash":
                 cmd = str(tinput.get("command") or "")
-                for wpath in _extract_bash_writes(cmd):
-                    etype = _classify_path(wpath)
+                writes, cwd = bash_writes(cmd, cwd, workspace_root=workspace_root)
+                for wpath in writes:
+                    etype = classify_path(wpath)
                     if etype:
                         if etype == "test_edit":
                             has_new_or_modified_tests = True
@@ -121,7 +457,7 @@ def build_sdd_timeline(
                                 "new_or_modified_tests": has_new_or_modified_tests,
                             }
                         )
-                if PYTEST_CMD_RE.search(cmd) and ev.tool_use_id:
+                if command_runs_pytest(cmd) and ev.tool_use_id:
                     pending_pytest[ev.tool_use_id] = {
                         "utc": utc,
                         "phase": phase,
@@ -245,8 +581,13 @@ def compute_sdd_metrics(
     ctx: ProbeContext,
     *,
     root: Path | None = None,
+    timeline_override: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Compute all deterministic SDD/TDD/drift/hybrid mechanism metrics."""
+    """Compute all deterministic SDD/TDD/drift/hybrid mechanism metrics.
+
+    `timeline_override` arşivden yeniden üretilen timeline'ı kullanır; diskteki
+    eski `sdd-timeline.jsonl` okunmaz (yeniden hesap, yazmadan önce).
+    """
     cond_id = str(
         (ctx.manifest.row.condition_spec.get("params") or {}).get("condition_id")
         or ctx.manifest.row.condition
@@ -262,7 +603,9 @@ def compute_sdd_metrics(
 
     cap_dir = ctx.deliverables_dir.parent / "capture"
     timeline_path = cap_dir / "sdd-timeline.jsonl"
-    if timeline_path.is_file():
+    if timeline_override is not None:
+        timeline = timeline_override
+    elif timeline_path.is_file():
         timeline = [
             json.loads(line)
             for line in timeline_path.read_text(encoding="utf-8").splitlines()

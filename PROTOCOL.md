@@ -119,6 +119,12 @@ Bu iz üzerinden şunlar sıfır-öznel yargıyla hesaplanır:
 - `tdd_compliance_theater` (`R4`): `assert False`, `pytest.fail()`, `1 == 2` gibi yapay kırmızı testler veya `src/` modülünü hiç import etmeyen/çağırmayan testler AST analiziyle otomatik işaretlenir.
 - `artifact_drift` (Rejim B): Oturum 2'de `src/` değiştiği halde `.sdd/` dosyalarının SHA-256 özeti Oturum 1 sonuyla birebir aynı kaldıysa `artifact_drift = true`.
 
+**Ayrıştırıcı kuralı (13 Aralık 2026 düzeltmesi).** Yazma olayları iki kanaldan çıkarılır: (a) `Write`/`Edit`/`MultiEdit` çağrıları, (b) Bash komutlarındaki gerçek yazmalar — `>`/`>>`, `tee`, `sed -i`, `cp`/`mv` hedefi ve `python - <<EOF` gövdesindeki `open(...,'w')` / `Path(...).write_text`. Göreli hedefler kabuğun o anki dizinine göre çözülür; `cd` koşu boyunca sonraki Bash çağrılarına taşınır ve eksik `.sdd/` öneki bu cwd'den türetilir. `pytest_run` yalnız komut konumunda gerçek bir pytest çağrısı varsa üretilir; heredoc gövdesindeki "pytest" kelimesi veya `cat ... pytest.ini` argümanı pytest koşusu sayılmaz. Sıra `session.jsonl` normalizasyonundan kurulur; `hook-events.jsonl` (`PreToolUse`) ikinci bağımsız kanal olarak aynı yazma sırasını doğrular.
+
+**Sınır (bilinçli).** `pre_code_order` her dosyanın **ilk** yazımını kullanır; Rejim B'de Oturum 2 güncelleme sırası bu metriğe girmez (kısmi sıra ayrı denetim işidir). Sıra `src_edit`'e göre kurulur; test düzenlemeleri TDD zincirinde ayrıca değerlendirilir.
+
+**Düzeltme koşusu (analiz, model çağrısı yok).** Ayrıştırıcı değiştiğinde eski koşuların `trace.json` metrikleri, arşivlenmiş `session.jsonl`'dan `python experiment.py recompute-sdd --study <id> --write` ile yeniden üretilir. Eski `sdd-timeline.jsonl` ve `trace.json` `.prev.<zaman>` olarak saklanır; `scorecard.json` değişmez (yeniden puanlama yapılmaz). Rapor: `artifacts/reports/sdd-recompute-<study>.json` (koşu bazında önce/sonra, hücre oranları ve iki kanalın uyumu).
+
 ### 2.5 Hakem (Jev `1.14.0`) Öncesi Körlük Soyma Kapısı (`probes/blinding_filter.py`)
 `R1–R4` ve `R3_HYBRID` workspace içinde `.sdd/` dosyaları ürettiğinden, Jev'in koşulu anlamasını veya "doküman yazmış" yanlılığıyla yüksek puan vermesini önlemek zorunludur:
 1. Jev paketi oluşturulurken `.sdd/` dizini ve tüm `/capture/` dosyaları `git diff` ve dosya ağacından **tamamen çıkarılır**.
@@ -263,6 +269,7 @@ Freeze sonrası yalnızca aşağıdaki ön-kayıtlı tablolar ve analizler birin
    - `T1` (`SPEC_HEAVY`) vs `T2` (`PLAN_HEAVY`): `R1 (Plan)` vs `R2 (Spec)` farkı.
    - Rejim A (Tek Oturum: `T1, T2`) vs Rejim B (2 Oturum Handoff: `T4`; `T3` bu hafta kapsam dışı): `Δ(R3 − R0)` karşılaştırması + Oturum 1→2 regresyon oranları. Opus `T1`'de yalnız `R0/R3` koştuğu için bu karşılaştırma hücre-bazlı raporlanır; `T1` Opus dilimi yalnız `R3−R0` farkını verir.
 3. **Tablo 3 — Mekanizma Katmanı & Uyum Gerçeği (`H4`, `H5`):**
+   - Oranlar §2.4'teki düzeltilmiş ayrıştırıcıyla üretilen `sdd-timeline.jsonl`'dan gelir (`recompute-sdd`); hücre tablosunda `mechanism_n` kaç koşuda mekanizma izi bulunduğunu gösterir, izi olmayan hücrede oran `null` yazılır (0.0 ile karıştırılmaz).
    - `artifact_compliance`, `pre_code_order`, `schema_contamination` (`R0–R4`).
    - Rejim B'de `artifact_drift` oranı ve drift olan vs. olmayan koşuların Ürün Puanı farkı.
    - `R4` (Hook'suz TDD): `tdd_red_green_verified` vs `tdd_compliance_theater` oranları + gerçek TDD uygulanan vs. uygulanmayan alt-grup Ürün Puanı / `pass^4` farkı (Bölüm 02 `0/8` ve Bölüm 04 `T4` hook bulgusuyla yan yana kıyaslama).

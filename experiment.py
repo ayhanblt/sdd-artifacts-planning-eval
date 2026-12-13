@@ -1827,6 +1827,21 @@ def main(argv: list[str] | None = None) -> int:
     p_ana = sub.add_parser("analyze", help="Generate PROTOCOL.md §8 analysis tables")
     p_ana.add_argument("--study", default="main-v1")
 
+    p_rec = sub.add_parser(
+        "recompute-sdd",
+        help="Arşiv koşulardan SDD timeline/metriklerini yeniden üret (ajan koşusu/API yok)",
+    )
+    p_rec.add_argument("--study", default="main-v1")
+    p_rec.add_argument("--task", default=None)
+    p_rec.add_argument("--condition", default=None)
+    p_rec.add_argument("--model", default=None)
+    p_rec.add_argument(
+        "--write",
+        action="store_true",
+        help="Düzeltilmiş timeline/metrikleri yaz (eski dosyalar zaman damgalı arşivlenir); "
+        "varsayılan yalnız rapor üretir",
+    )
+
     args = parser.parse_args(argv)
 
     try:
@@ -1941,6 +1956,22 @@ def main(argv: list[str] | None = None) -> int:
             f"{summary['cells_total']} | gate_d={summary['gate_d_status']} "
             f"gate_e={summary['gate_e_passed']} all_gates={summary['all_gates_passed']}"
         )
+        return 0
+
+    if args.cmd == "recompute-sdd":
+        from probes.sdd_recompute import recompute_study
+
+        rep = recompute_study(
+            REPO_ROOT,
+            args.study,
+            write=bool(args.write),
+            only_task=args.task,
+            only_condition=args.condition,
+            only_model=args.model,
+        )
+        summary = {k: v for k, v in rep.items() if k != "runs"}
+        print(json.dumps(summary, indent=2))
+        print(f"[recompute-sdd] runs={rep['run_count']} changed={rep['changed_run_count']} -> {rep['report_path']}")
         return 0
 
     if args.cmd == "analyze":
