@@ -1084,6 +1084,42 @@ def _bootstrap_ci(vals: list[float], n_boot: int = 1000, seed: int = 42) -> tupl
     return (round(means[int(0.025 * n_boot)], 3), round(means[int(0.975 * n_boot)], 3))
 
 
+MECHANISM_KEYS = (
+    "artifact_compliance_rate",
+    "pre_code_order_rate",
+    "schema_contamination_rate",
+    "artifact_drift_rate",
+    "tdd_red_green_rate",
+    "tdd_theater_rate",
+    "opus_code_leak_rate",
+)
+
+MECHANISM_SOURCES = {
+    "artifact_compliance_rate": "artifact_compliance",
+    "pre_code_order_rate": "pre_code_order",
+    "schema_contamination_rate": "schema_contamination",
+    "artifact_drift_rate": "artifact_drift",
+    "tdd_red_green_rate": "tdd_red_green_verified",
+    "tdd_theater_rate": "tdd_compliance_theater",
+    "opus_code_leak_rate": "opus_code_leak",
+}
+
+
+def _mechanism_rates(metas: list[dict[str, Any]]) -> dict[str, float | None]:
+    """Mekanizma oranları. Veri yoksa (metas boş) oran None — 0.0 maskesi yok.
+
+    `probes/sdd_probe.py` metrikleri trace `extra` içine DÜZ yazar; eski kod `extra["sdd"]`
+    okuduğu için tüm oranlar 0.0 görünüyordu.
+    """
+    if not metas:
+        return {key: None for key in MECHANISM_KEYS}
+    n = len(metas)
+    return {
+        rate_key: round(sum(1 for m in metas if m.get(src_key)) / n, 3)
+        for rate_key, src_key in MECHANISM_SOURCES.items()
+    }
+
+
 def analyze_study(root: Path, study_id: str) -> dict[str, Any]:
     """Generate pre-registered Tables 1-6 (PROTOCOL.md §8) from completed ScoreCards."""
     sdir = study_dir(root, study_id)
@@ -1126,20 +1162,14 @@ def analyze_study(root: Path, study_id: str) -> dict[str, Any]:
     # Table 3: Mechanism Layer
     table3: list[dict[str, Any]] = []
     for (model, cond), grp in sorted(by_mc.items()):
-        metas = [traces[c.run_id].extra.get("sdd", {}) for c in grp if c.run_id in traces]
-        n = len(metas) or 1
+        metas = [traces[c.run_id].extra for c in grp if c.run_id in traces]
         table3.append(
             {
                 "model": model,
                 "condition": cond,
                 "n": len(grp),
-                "artifact_compliance_rate": round(sum(1 for m in metas if m.get("artifact_compliance")) / n, 3),
-                "pre_code_order_rate": round(sum(1 for m in metas if m.get("pre_code_order")) / n, 3),
-                "schema_contamination_rate": round(sum(1 for m in metas if m.get("schema_contamination")) / n, 3),
-                "artifact_drift_rate": round(sum(1 for m in metas if m.get("artifact_drift")) / n, 3),
-                "tdd_red_green_rate": round(sum(1 for m in metas if m.get("tdd_red_green_verified")) / n, 3),
-                "tdd_theater_rate": round(sum(1 for m in metas if m.get("tdd_compliance_theater")) / n, 3),
-                "opus_code_leak_rate": round(sum(1 for m in metas if m.get("opus_code_leak")) / n, 3),
+                "mechanism_n": len(metas),
+                **_mechanism_rates(metas),
             }
         )
 
@@ -1149,11 +1179,10 @@ def analyze_study(root: Path, study_id: str) -> dict[str, Any]:
         "table1_frontier_summary": table1,
         "table3_mechanism_layer": table3,
     }
-    reports_dir = root / "reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
-    (reports_dir / f"{study_id}_analysis.json").write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
+    # specs/ = girdi, artifacts/reports = çıktı kuralı: analiz de buraya yazılır.
+    out_path = reports_root(root) / f"{study_id}_analysis.json"
+    out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    report["report_paths"] = [str(out_path.relative_to(root))]
     return report
 
 
@@ -1176,7 +1205,7 @@ def write_harness_support_report(root: Path, study_id: str = "smoke-v1") -> dict
             trace = TraceSummary.model_validate_json(tpath.read_text(encoding="utf-8")) if tpath.is_file() else None
             judge = JudgeResult.model_validate_json(jpath.read_text(encoding="utf-8")) if jpath.is_file() else None
             card = ScoreCard.model_validate_json(scpath.read_text(encoding="utf-8")) if scpath.is_file() else None
-            sdd_meta = (trace.extra.get("sdd") or {}) if trace else {}
+            sdd_meta = dict(trace.extra) if trace else {}
 
             timeline_path = cap / "sdd-timeline.jsonl"
             timeline_lines = (

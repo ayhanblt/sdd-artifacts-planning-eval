@@ -1505,7 +1505,12 @@ def test_matrix_source_falls_back_without_freeze(tmp_path: Path) -> None:
     assert {r.run_id for r in rows} == {f"CAL-{i:03d}" for i in range(1, 11)}, "fallback pozisyonel olmalı"
 
 
-def test_only_missing_opus_t1_rows_are_pending() -> None:
+def test_pending_calibration_rows_are_one_contiguous_slice() -> None:
+    """Kalibrasyonda eksik satır varsa yalnız EN SON eklenen dilim eksik olabilir.
+
+    Eksikler dağınık olamaz: aynı (görev, koşul, model) hücresinin 1..N tekrarları.
+    Dilim tamamlandığında test boş kümeyle geçer (matris tam).
+    """
     study = REPO_ROOT / "artifacts" / "calibration-v1"
     lock_path = study / "freeze.lock.json"
     if not lock_path.is_file():
@@ -1514,8 +1519,86 @@ def test_only_missing_opus_t1_rows_are_pending() -> None:
     pending = [
         r for r in lock["matrix"] if not (study / "runs" / r["run_id"] / "manifest.json").is_file()
     ]
-    assert len(pending) == 4, f"beklenen 4, bulunan {len(pending)}"
-    assert {r["task_id"] for r in pending} == {"t1_spec_heavy"}
-    assert {r["model"] for r in pending} == {"claude-opus-5-5"}
-    assert {r["condition"] for r in pending} == {"R0"}
-    assert sorted(int(r["repeat"]) for r in pending) == [1, 2, 3, 4]
+    if not pending:
+        return
+    cells = {(r["task_id"], r["condition"], r["model"]) for r in pending}
+    assert len(cells) == 1, f"eksikler tek hücreye ait değil: {cells}"
+    repeats = sorted(int(r["repeat"]) for r in pending)
+    assert repeats == list(range(1, len(repeats) + 1)), f"tekrarlar bitişik değil: {repeats}"
+
+
+def _analyze_fixture(tmp_path: Path) -> Path:
+    """Mekanizma katmanı için küçük study kökü: 2 dolu koşu + 1 trace'siz koşu."""
+    from evalcore.schemas import GateResults, ScoreCard, TraceSummary
+
+    root = tmp_path / "root"
+    runs = root / "artifacts" / "calibration-v1" / "runs"
+    runs.mkdir(parents=True)
+
+    def card(run_id: str, condition: str, product: float) -> ScoreCard:
+        return ScoreCard(
+            run_id=run_id,
+            study_id="calibration-v1",
+            task_id="t1_spec_heavy",
+            condition=condition,
+            model="claude-opus-5-5",
+            repeat=1,
+            status="completed",
+            gates=GateResults(),
+            product_score=product,
+        )
+
+    specs = {
+        "R1": ("R0", 7.0, {"artifact_compliance": True, "pre_code_order": True, "tdd_compliance_theater": False}),
+        "R2": ("R0", 3.0, {"artifact_compliance": False, "pre_code_order": False, "tdd_compliance_theater": True}),
+        "R3": ("R1", 5.0, None),  # trace yok: veri eksik -> oran None olmalı
+    }
+    for run_id, (cond, product, extra) in specs.items():
+        slot = runs / run_id
+        slot.mkdir()
+        (slot / "scorecard.json").write_text(
+            card(run_id, cond, product).model_dump_json(indent=2), encoding="utf-8"
+        )
+        if extra is not None:
+            trace = TraceSummary(run_id=run_id, extra=extra)
+            (slot / "trace.json").write_text(trace.model_dump_json(indent=2), encoding="utf-8")
+    return root
+
+
+def test_analyze_reads_mechanism_metrics_from_flat_extra(tmp_path: Path) -> None:
+    """Regresyon: `probes/sdd_probe.py` metrikleri `extra` içine düz yazar.
+
+    Eski kod `extra["sdd"]` okuduğu için tüm mekanizma oranları 0.0 çıkıyordu.
+    """
+    from experiment import analyze_study
+
+    root = _analyze_fixture(tmp_path)
+    report = analyze_study(root, "calibration-v1")
+    cells = {(c["condition"], c["model"]): c for c in report["table3_mechanism_layer"]}
+
+    r0 = cells[("R0", "claude-opus-5-5")]
+    assert r0["n"] == 2 and r0["mechanism_n"] == 2
+    assert r0["artifact_compliance_rate"] == 0.5, "düz `extra` anahtarı okunmuyor (0.0 maskesi)"
+    assert r0["pre_code_order_rate"] == 0.5
+    assert r0["tdd_theater_rate"] == 0.5
+    assert r0["schema_contamination_rate"] == 0.0, "gerçek sıfır 0.0 olarak kalmalı"
+
+    # Trace'i olmayan koşul: veri yok, 0.0 değil None yazılmalı.
+    r1 = cells[("R1", "claude-opus-5-5")]
+    assert r1["n"] == 1 and r1["mechanism_n"] == 0
+    for key in (
+        "artifact_compliance_rate",
+        "pre_code_order_rate",
+        "schema_contamination_rate",
+        "artifact_drift_rate",
+        "tdd_red_green_rate",
+        "tdd_theater_rate",
+        "opus_code_leak_rate",
+    ):
+        assert r1[key] is None, f"{key} veri yokken None olmalı (0.0 maskesi kaldırıldı)"
+
+    # Rapor yalnız `artifacts/reports/` altına yazılır (specs/ = girdi, artifacts/reports = çıktı).
+    assert report["report_paths"] == ["artifacts/reports/calibration-v1_analysis.json"]
+    for rel in report["report_paths"]:
+        written = json.loads((root / rel).read_text(encoding="utf-8"))
+        assert written["table3_mechanism_layer"] == report["table3_mechanism_layer"]
