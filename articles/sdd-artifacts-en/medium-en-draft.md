@@ -132,6 +132,6 @@ Keep these in mind when reading the results:
 4. **Wire TDD to automation.** Without hooks, test-first behavior did not emerge in this harness.
 5. **Add a second channel to derived metrics.** Our "order violation" finding was a parser bug; without the second channel we would have published a wrong result.
 
-Raw data, the report, and all run records: [github.com/ayhanblt/sdd-artifacts-planning-eval](https://github.com/ayhanblt/sdd-artifacts-planning-eval)
+Raw data and final results: [github.com/ayhanblt/sdd-artifacts-planning-eval](https://github.com/ayhanblt/sdd-artifacts-planning-eval) — `RAPOR.md` (11 sections + Appendix A: 30-cell breakdown) and `artifacts/main-v1/NIHAI_SONUCLAR.md` (summary statistics) are published in the repo; raw run records (capture, transcripts) are not included for privacy reasons.
 
 *This is a research draft; the numbers come from the 120-run main matrix and the 36-run calibration. Findings are limited to these tasks, models, and harnesses.*

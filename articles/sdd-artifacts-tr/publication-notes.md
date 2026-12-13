@@ -29,3 +29,8 @@ Araştırma: https://github.com/ayhanblt/sdd-artifacts-planning-eval
 - [ ] `pass^4 = 0` ve iki değerli ölçek uyarısı başlık altında korunmalı
 - [ ] Sol için ikinci kanal eksikliği ve harness≠model notu korunmalı
 - [ ] Yayın öncesi Ayhan onayı
+
+## Veri erişimi ve gizlilik
+- Koşu kayıtları (capture, transcript) repoda yayımlanmıyor; makalede yalnız `RAPOR.md` ve `artifacts/main-v1/NIHAI_SONUCLAR.md` kaynak olarak gösterilir.
+- Gizlilik taraması: 120 manifestte kullanıcı yolu (`/Users/...`) **0**, auth/anahtar izi **0** (Katip Ali taraması; bu turda yeniden kontrol edildi).
+- Jev paketleri körlük kurallarıyla üretilmiş; koşul/model kimliği içermiyor. Ham Jev paketleri ve koşu izleri yayımlanmıyor.

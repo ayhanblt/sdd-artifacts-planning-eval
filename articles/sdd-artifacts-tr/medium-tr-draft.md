@@ -132,6 +132,6 @@ Bu sonuçları okurken akılda tutulması gerekenler:
 4. **TDD'yi otomasyona bağlayın.** Hook olmadan test-önce davranışı bu harness'te oluşmadı.
 5. **Türetilmiş metriklere ikinci kanal ekleyin.** Bizim "sıra ihlali" bulgumuz bir ayrıştırıcı hatasıydı; ikinci kanal olmasaydı yanlış bir sonucu yayınlayacaktık.
 
-Ham veri, rapor ve tüm koşu kayıtları: [github.com/ayhanblt/sdd-artifacts-planning-eval](https://github.com/ayhanblt/sdd-artifacts-planning-eval)
+Ham veri ve nihai sonuçlar: [github.com/ayhanblt/sdd-artifacts-planning-eval](https://github.com/ayhanblt/sdd-artifacts-planning-eval) — `RAPOR.md` (11 bölüm + Ek A: 30 hücre dökümü) ve `artifacts/main-v1/NIHAI_SONUCLAR.md` (özet istatistikler) repoda yayımlanıyor; ham koşu kayıtları (capture, transcript) gizlilik nedeniyle repoda yer almıyor.
 
 *Bu yazı bir araştırma taslağıdır; sayılar 120 koşuluk ana matrise ve 36 koşuluk kalibrasyona dayanır. Bulgular bu görevler, modeller ve harness'lerle sınırlıdır.*

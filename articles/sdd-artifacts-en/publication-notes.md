@@ -29,3 +29,8 @@ Research: https://github.com/ayhanblt/sdd-artifacts-planning-eval
 - [ ] Keep the `pass^4 = 0` and binary-scale caveats
 - [ ] Keep the Sol second-channel gap and harness≠model notes
 - [ ] Ayhan's approval before publishing
+
+## Data access and privacy
+- Run records (capture, transcripts) are not published in the repo; the article cites only `RAPOR.md` and `artifacts/main-v1/NIHAI_SONUCLAR.md` as sources.
+- Privacy scan: user paths (`/Users/...`) in 120 manifests: **0**; auth/key traces: **0** (Katip Ali's scan; re-checked this round).
+- Jev packages are produced under the blinding rules and contain no condition/model identity. Raw Jev packages and run traces are not published.
