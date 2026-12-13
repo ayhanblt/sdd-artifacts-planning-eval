@@ -9,3 +9,6 @@ artifacts/
 *.egg-info/
 dist/
 build/
+
+# Makale taslakları lokalde kalır (Ayhan talimatı, 14 Aralık 2026)
+articles/
